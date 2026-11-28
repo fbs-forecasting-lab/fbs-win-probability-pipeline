@@ -149,11 +149,6 @@
                   "aws:SourceAccount": {
                     "Ref": "AWS::AccountId"
                   }
-                },
-                "ArnLike": {
-                  "aws:SourceArn": {
-                    "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fbs-weekly-planner-*"
-                  }
                 }
               }
             }

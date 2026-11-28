@@ -287,8 +287,68 @@ change and the uploaded object was reused.
 of a create (or a stack delete) therefore leaves `/aws/lambda/fbs-weekly-planner`
 behind, and the next create fails because the name already exists. Before
 recreating, confirm that the leftover group has 0 log streams and 0 stored bytes,
-then delete it under its own approval. A `ROLLBACK_COMPLETE` stack with zero
-resources must also be deleted before a new create.
+then delete it under its own approval. A `ROLLBACK_COMPLETE` stack with no live
+resources (all `DELETE_COMPLETE`, except a retained `DELETE_SKIPPED` log group)
+must also be deleted before a new create. `list-stack-resources` still lists all
+nine logical IDs on such a stack, so check their statuses, not the count.
+
+### Scheduler role trust and the second create (2026-11-28 UTC)
+
+The second create (change set `planner-create-20261128b`, after the date fix)
+rolled back on 2026-11-28 UTC. `Week14ProofSchedule` and `TuesdaySchedule` failed
+with "The execution role you provide must allow AWS EventBridge Scheduler to
+assume the role." The first create never reached this point, because its date
+error cancelled the other schedules.
+
+**Cause.** The `ScheduleRole` trust statement had two conditions:
+`StringEquals aws:SourceAccount` and `ArnLike aws:SourceArn
+…:schedule/default/fbs-weekly-planner-*`. AWS's
+[Scheduler confused-deputy guidance](https://docs.aws.amazon.com/scheduler/latest/UserGuide/cross-service-confused-deputy-prevention.html)
+says `aws:SourceArn` must be a schedule **group** ARN, never a single schedule or a
+name prefix. Scheduler checks that it can assume the role when it creates the
+schedule. With a schedule-scoped `aws:SourceArn`, that check fails.
+
+**Why account-only.** The trust now has a single condition:
+`"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}`. A
+`schedule-group/default` `aws:SourceArn` would be the documented alternative,
+but AWS re:Post reports the same error even with a group condition. Retrying it
+would risk a third rollback, and it would add little: every schedule this stack
+creates is in the default group. The account condition still blocks the
+confused-deputy case, where Scheduler acts for another account. What the role
+can do is unchanged. `ScopedPlannerInvoke` allows only `lambda:InvokeFunction`
+on the planner ARN, so any schedule in this account that uses the role can do no
+more than invoke the planner. The planner then refuses any `schedule_arn` that
+is not a default-group `fbs-weekly-planner-*` schedule (see **Refusal rules**).
+Tests require exactly this condition. They also fail if any trust
+`aws:SourceArn` names a schedule or a schedule-name prefix. The planner ZIP did
+not change (14,389 bytes, SHA-256 `32976f6e…24d0`), so the uploaded object is
+reused.
+
+**Execution without rollback.** The third create is executed with
+`--disable-rollback`. If it fails, the resources that were created stay in place
+for diagnosis, and the stack sits in `CREATE_FAILED` instead of rolling back.
+Scheduler's assume-role check can fail briefly while a new role's trust policy
+propagates through IAM. If the **only** failed resources are schedules with that
+assume-role message, wait 120 s. Then create one `UPDATE` change set with the
+identical template and parameters, review it (it should re-create only the
+failed schedules), and execute it after separate approval:
+
+```bash
+aws cloudformation create-change-set --region us-east-1 \
+  --stack-name fbs-weekly-planner --change-set-name <retry-change-set-name> \
+  --change-set-type UPDATE --template-body file://infra/cloud-weekly-planner.yaml \
+  --parameters file://<private-parameters-file> \
+  --capabilities CAPABILITY_NAMED_IAM
+aws cloudformation describe-change-set --region us-east-1 \
+  --stack-name fbs-weekly-planner --change-set-name <retry-change-set-name>
+aws cloudformation execute-change-set --region us-east-1 \
+  --stack-name fbs-weekly-planner --change-set-name <retry-change-set-name>
+aws cloudformation wait stack-update-complete --region us-east-1 \
+  --stack-name fbs-weekly-planner
+```
+
+Any other failure, or a second assume-role failure, means stop. Save
+`describe-stack-events` (redacted) for review.
 
 ### Stack `fbs-weekly-planner` (nine resources)
 
@@ -298,7 +358,7 @@ resources must also be deleted before a new create.
 | Role `fbs-weekly-planner-execution` | Trusts Lambda; allows only `states:StartExecution` on `StateMachineArn` and log writes to its own group |
 | Lambda `fbs-weekly-planner` | python3.14 x86_64, 128 MB, 30 s, reserved concurrency 1 |
 | Async invoke config | 0 retries, 300 s maximum event age |
-| Role `fbs-weekly-planner-schedule` | Trusts Scheduler with `aws:SourceAccount` and `aws:SourceArn` `schedule/default/fbs-weekly-planner-*`; allows only `lambda:InvokeFunction` on the planner |
+| Role `fbs-weekly-planner-schedule` | Trusts Scheduler with `StringEquals aws:SourceAccount` only (no `aws:SourceArn`; see above); allows only `lambda:InvokeFunction` on the planner |
 | `fbs-weekly-planner-week14-proof` | `at(2026-11-30T12:00:00)` New York = 17:00Z; **ENABLED**; no label |
 | `fbs-weekly-planner-week14-backup` | `at(2026-11-30T15:00:00)` New York = 20:00Z; **DISABLED**; label `r2` |
 | `fbs-weekly-planner-tuesday` | `cron(0 7 ? * TUE *)` New York, StartDate `2026-12-02T05:00:00.000Z`, EndDate `2026-12-09T05:00:00.000Z`; **ENABLED**; no label |
@@ -407,13 +467,18 @@ kill switch (weekly worker concurrency 0, above) is separate and unchanged.
 
    ```bash
    aws cloudformation execute-change-set --region us-east-1 \
-     --stack-name fbs-weekly-planner --change-set-name <change-set-name>
-   aws cloudformation wait stack-create-complete --region us-east-1 \
-     --stack-name fbs-weekly-planner
+     --stack-name fbs-weekly-planner --change-set-name <change-set-name> \
+     --disable-rollback
+   aws cloudformation describe-stacks --region us-east-1 \
+     --stack-name fbs-weekly-planner --query 'Stacks[0].StackStatus'
    ```
 
-   On any failure, save `describe-stack-events` (redacted) and stop. A rolled-back
-   create leaves a `ROLLBACK_COMPLETE` stack and the retained log group; see
+   Poll `describe-stacks` until the status is terminal. `wait
+   stack-create-complete` cannot be used, because it errors on `CREATE_FAILED`.
+   If it fails, save `describe-stack-events` (redacted). Use the update retry in
+   **Scheduler role trust and the second create** only if the failure is solely
+   the schedule assume-role error. Otherwise stop. A create that rolls back
+   leaves a `ROLLBACK_COMPLETE` stack and the retained log group; see
    **Retained log group** above before trying again.
 
 5. **Post-deploy.** Check every setting before 2026-11-30 12:00 New York:

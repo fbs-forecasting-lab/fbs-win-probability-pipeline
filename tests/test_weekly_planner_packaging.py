@@ -2,7 +2,6 @@
 
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
-import fnmatch
 import importlib.util
 import io
 import json
@@ -169,9 +168,6 @@ class PlannerTemplateTests(unittest.TestCase):
         expected = {'Week14ProofSchedule': ('2026-11-30T17:00:00Z', 14, 'fbs-sched-2026-w14', '2026-11-30T17:45:00Z'),
                     'Week14BackupSchedule': ('2026-11-30T20:00:00Z', 14, 'fbs-sched-2026-w14-r2', '2026-11-30T20:45:00Z'),
                     'TuesdaySchedule': ('2026-12-08T12:00:00Z', 15, 'fbs-sched-2026-w15', '2026-12-08T12:45:00Z')}
-        trust = self.resources['ScheduleRole']['Properties']['AssumeRolePolicyDocument']['Statement'][0]
-        source_pattern = trust['Condition']['ArnLike']['aws:SourceArn']['Fn::Sub'].replace(
-            '${AWS::Partition}', 'aws').replace('${AWS::Region}', 'us-east-1').replace('${AWS::AccountId}', '000000000000')
         for name, (moment, week, token, cutoff) in expected.items():
             with self.subTest(schedule=name):
                 props = self.schedules[name]
@@ -182,7 +178,6 @@ class PlannerTemplateTests(unittest.TestCase):
                     fired, = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
                 self.assertEqual(fired, utc(moment))
                 arn = 'arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + props['Name']
-                self.assertTrue(fnmatch.fnmatchcase(arn, source_pattern))
                 rendered = props['Target']['Input'].replace('<aws.scheduler.scheduled-time>', moment).replace(
                     '<aws.scheduler.schedule-arn>', arn).replace('<aws.scheduler.execution-id>', 'd32c5kddcf5bb8c3').replace(
                     '<aws.scheduler.attempt-number>', '1')
@@ -191,8 +186,6 @@ class PlannerTemplateTests(unittest.TestCase):
                 self.assertEqual((result['week'], result['run_token']), (week, token))
                 request = json.loads(client.calls[0]['input'])
                 self.assertEqual((request['forecast_cutoff'], request['scoring_source']['capture_token']), (cutoff, token+'-capture'))
-        self.assertFalse(fnmatch.fnmatchcase('arn:aws:scheduler:us-east-1:000000000000:schedule/default/fbs-weekly-pipeline',
-                                             source_pattern))
 
 
 class PlannerIamTests(unittest.TestCase):
@@ -228,17 +221,31 @@ class PlannerIamTests(unittest.TestCase):
                     self.assertTrue(resource.endswith('/aws/lambda/fbs-weekly-planner:*"}'), resource)
                 self.assertNotEqual(statement['Resource'], '*')
 
-    def test_trust_policies_name_one_service_and_bind_the_schedule_source(self):
+    def test_trust_policies_name_one_service_and_bind_the_scheduler_to_this_account(self):
         lambda_trust, = self.resources['PlannerRole']['Properties']['AssumeRolePolicyDocument']['Statement']
         self.assertEqual(lambda_trust, {'Effect': 'Allow', 'Principal': {'Service': 'lambda.amazonaws.com'},
                                         'Action': 'sts:AssumeRole'})
         schedule_trust, = self.resources['ScheduleRole']['Properties']['AssumeRolePolicyDocument']['Statement']
+        self.assertEqual(set(schedule_trust), {'Effect', 'Principal', 'Action', 'Condition'})
+        self.assertEqual(schedule_trust['Effect'], 'Allow')
         self.assertEqual(schedule_trust['Principal'], {'Service': 'scheduler.amazonaws.com'})
         self.assertEqual(schedule_trust['Action'], 'sts:AssumeRole')
-        self.assertEqual(schedule_trust['Condition'], {
-            'StringEquals': {'aws:SourceAccount': {'Ref': 'AWS::AccountId'}},
-            'ArnLike': {'aws:SourceArn': {'Fn::Sub':
-                'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fbs-weekly-planner-*'}}})
+        # Scheduler refuses to assume a role whose aws:SourceArn names a schedule or a schedule-name prefix
+        # (the second create rolled back on 2026-11-28 UTC), so the trust is scoped to the account only.
+        self.assertEqual(schedule_trust['Condition'], {'StringEquals': {'aws:SourceAccount': {'Ref': 'AWS::AccountId'}}})
+
+    def test_no_trust_condition_scopes_source_arn_to_a_schedule_or_name_prefix(self):
+        for role in ('PlannerRole', 'ScheduleRole'):
+            for statement in self.resources[role]['Properties']['AssumeRolePolicyDocument']['Statement']:
+                for operator, keys in statement.get('Condition', {}).items():
+                    for key, value in keys.items():
+                        if key.lower() != 'aws:sourcearn':
+                            continue
+                        text = json.dumps(value)
+                        with self.subTest(role=role, operator=operator):
+                            self.assertNotIn(':schedule/', text)
+                            self.assertNotIn('fbs-weekly-planner', text)
+                            self.assertNotIn('*', text)
 
 
 class PlannerPackagerTests(unittest.TestCase):
