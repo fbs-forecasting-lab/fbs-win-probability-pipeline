@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import zipfile
 
@@ -29,11 +30,14 @@ RESOURCES = {
 CONTEXT_INPUT = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_arn': '<aws.scheduler.schedule-arn>',
                  'execution_id': '<aws.scheduler.execution-id>', 'attempt': '<aws.scheduler.attempt-number>'}
 # resource: (name, expression, state, label, start, end)
+# EventBridge Scheduler accepts StartDate/EndDate only as yyyy-MM-ddTHH:mm:ss.SSSZ (milliseconds required);
+# the first create rolled back on 2026-11-28 UTC because the bounds lacked them.
+SCHEDULER_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
 SCHEDULES = {
     'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED', None, None, None),
     'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED', 'r2', None, None),
     'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED', None,
-                        '2026-12-02T05:00:00Z', '2026-12-09T05:00:00Z'),
+                        '2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z'),
 }
 ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents'},
                 'ScheduleRole': {'lambda:InvokeFunction'}}
@@ -71,6 +75,8 @@ def validate_template():
         check(props['ScheduleExpressionTimezone'] == 'America/New_York' and props['FlexibleTimeWindow'] == {'Mode': 'OFF'},
               f'{resource} must use New York time with no flexible window.')
         check(props.get('StartDate') == start and props.get('EndDate') == end, f'{resource} date bounds changed.')
+        check(all(SCHEDULER_DATE.fullmatch(props[k]) for k in ('StartDate', 'EndDate') if k in props),
+              f'{resource} date bounds must use the millisecond yyyy-MM-ddTHH:mm:ss.SSSZ format.')
         check('ActionAfterCompletion' not in props and 'GroupName' not in props, f'{resource} must keep defaults.')
         target = props['Target']
         check(target['Arn'] == {'Fn::GetAtt': ['Planner', 'Arn']}, f'{resource} must invoke only the planner.')

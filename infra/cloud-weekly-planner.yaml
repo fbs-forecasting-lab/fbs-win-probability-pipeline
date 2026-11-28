@@ -258,8 +258,8 @@
         "FlexibleTimeWindow": {
           "Mode": "OFF"
         },
-        "StartDate": "2026-12-02T05:00:00Z",
-        "EndDate": "2026-12-09T05:00:00Z",
+        "StartDate": "2026-12-02T05:00:00.000Z",
+        "EndDate": "2026-12-09T05:00:00.000Z",
         "Target": {
           "Arn": {
             "Fn::GetAtt": [

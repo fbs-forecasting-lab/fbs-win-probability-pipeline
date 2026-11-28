@@ -266,8 +266,29 @@ The private parameter value is in ignored
 read-only, from the pinned values in PM-16's `weekly-request.json` (SHA-256
 `b0f891b7…a680f`). It is 2,508 characters, inside Lambda's 4 KB environment
 limit. It holds only `PinnedRequest`. `CodeBucket`, `CodeKey` and
-`StateMachineArn` are added during deployment review. Until then `create-stack`
-fails on missing parameters before it creates any resource.
+`StateMachineArn` are added during deployment review. Until then
+`create-change-set` fails on missing parameters before it creates any resource.
+
+### Scheduler date format and the first create (2026-11-28 UTC)
+
+EventBridge Scheduler accepts `StartDate` and `EndDate` only as
+`yyyy-MM-ddTHH:mm:ss.SSSZ`, so milliseconds are required (`2026-12-02T05:00:00.000Z`,
+not `2026-12-02T05:00:00Z`). CloudFormation's template validation does not check
+this. The first create (change set `planner-create-20261128`) rolled back on
+2026-11-28 UTC because `TuesdaySchedule` failed with "EndDate needs to follow the
+format yyyy-MM-ddTHH:mm:ss.SSSZ". The old seconds-only strings were pinned in the
+template, the packager and the tests, so the offline gates passed them. All three
+now require the millisecond strings, and a test checks that every date bound
+fully matches `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$`.
+The planner ZIP does not contain the template, so its bytes and hash did not
+change and the uploaded object was reused.
+
+**Retained log group.** `PlannerLogs` has `DeletionPolicy: Retain`. Any rollback
+of a create (or a stack delete) therefore leaves `/aws/lambda/fbs-weekly-planner`
+behind, and the next create fails because the name already exists. Before
+recreating, confirm that the leftover group has 0 log streams and 0 stored bytes,
+then delete it under its own approval. A `ROLLBACK_COMPLETE` stack with zero
+resources must also be deleted before a new create.
 
 ### Stack `fbs-weekly-planner` (nine resources)
 
@@ -280,7 +301,7 @@ fails on missing parameters before it creates any resource.
 | Role `fbs-weekly-planner-schedule` | Trusts Scheduler with `aws:SourceAccount` and `aws:SourceArn` `schedule/default/fbs-weekly-planner-*`; allows only `lambda:InvokeFunction` on the planner |
 | `fbs-weekly-planner-week14-proof` | `at(2026-11-30T12:00:00)` New York = 17:00Z; **ENABLED**; no label |
 | `fbs-weekly-planner-week14-backup` | `at(2026-11-30T15:00:00)` New York = 20:00Z; **DISABLED**; label `r2` |
-| `fbs-weekly-planner-tuesday` | `cron(0 7 ? * TUE *)` New York, StartDate 2026-12-02T05:00Z, EndDate 2026-12-09T05:00Z; **ENABLED**; no label |
+| `fbs-weekly-planner-tuesday` | `cron(0 7 ? * TUE *)` New York, StartDate `2026-12-02T05:00:00.000Z`, EndDate `2026-12-09T05:00:00.000Z`; **ENABLED**; no label |
 | Alarm `fbs-weekly-planner-errors` | Lambda `Errors` ≥ 1 in 60 s; `ActionsEnabled: false` |
 
 All three schedules share these settings:
@@ -361,14 +382,39 @@ kill switch (weekly worker concurrency 0, above) is separate and unchanged.
    it equals the pinned `model_reference`. Print only the comparison result.
 4. **Upload and deploy.** After approval, upload the reviewed ZIP once with
    `--if-none-match '*'` and verify the full readback hash. Add the three
-   reviewed parameters to the private file, then create the stack:
+   reviewed parameters to the private file. Then create the stack through a
+   reviewed change set, never with `create-stack`:
 
    ```bash
-   aws cloudformation create-stack --region us-east-1 \
-     --stack-name fbs-weekly-planner --template-body file://infra/cloud-weekly-planner.yaml \
+   aws cloudformation validate-template --region us-east-1 \
+     --template-body file://infra/cloud-weekly-planner.yaml
+   aws cloudformation create-change-set --region us-east-1 \
+     --stack-name fbs-weekly-planner --change-set-name <change-set-name> \
+     --change-set-type CREATE --template-body file://infra/cloud-weekly-planner.yaml \
      --parameters file://data/processed/pm17-week14-schedule/planner-parameters.json \
-     --capabilities CAPABILITY_NAMED_IAM --on-failure DO_NOTHING
+     --capabilities CAPABILITY_NAMED_IAM
+   aws cloudformation wait change-set-create-complete --region us-east-1 \
+     --stack-name fbs-weekly-planner --change-set-name <change-set-name>
+   aws cloudformation describe-change-set --region us-east-1 \
+     --stack-name fbs-weekly-planner --change-set-name <change-set-name>
    ```
+
+   The description must show exactly nine `Add` changes: `PlannerLogs`,
+   `PlannerRole`, `Planner`, `PlannerAsync`, `ScheduleRole`,
+   `Week14ProofSchedule`, `Week14BackupSchedule`, `TuesdaySchedule` and
+   `PlannerErrorsAlarm`. Stop for review. After separate approval, execute it
+   and wait:
+
+   ```bash
+   aws cloudformation execute-change-set --region us-east-1 \
+     --stack-name fbs-weekly-planner --change-set-name <change-set-name>
+   aws cloudformation wait stack-create-complete --region us-east-1 \
+     --stack-name fbs-weekly-planner
+   ```
+
+   On any failure, save `describe-stack-events` (redacted) and stop. A rolled-back
+   create leaves a `ROLLBACK_COMPLETE` stack and the retained log group; see
+   **Retained log group** above before trying again.
 
 5. **Post-deploy.** Check every setting before 2026-11-30 12:00 New York:
    - exactly nine resources

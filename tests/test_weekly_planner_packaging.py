@@ -103,10 +103,25 @@ class PlannerTemplateTests(unittest.TestCase):
                 self.assertNotIn('ActionAfterCompletion', props)
                 self.assertNotIn('GroupName', props)
         tuesday = self.schedules['TuesdaySchedule']
-        self.assertEqual((tuesday['StartDate'], tuesday['EndDate']), ('2026-12-02T05:00:00Z', '2026-12-09T05:00:00Z'))
+        self.assertEqual((tuesday['StartDate'], tuesday['EndDate']), ('2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z'))
         for name in ('Week14ProofSchedule', 'Week14BackupSchedule'):
             self.assertNotIn('StartDate', self.schedules[name])
             self.assertNotIn('EndDate', self.schedules[name])
+
+    def test_every_schedule_date_bound_uses_the_scheduler_millisecond_format(self):
+        # EventBridge Scheduler rejects bounds without milliseconds; the 2026-11-28 create rolled back on ...00Z.
+        pattern = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
+        bounds = [(n, k, p[k]) for n, p in self.schedules.items() for k in ('StartDate', 'EndDate') if k in p]
+        self.assertEqual(len(bounds), 2)
+        for name, key, value in bounds:
+            with self.subTest(schedule=name, key=key):
+                self.assertIsNotNone(re.fullmatch(pattern, value), value)
+        packager = load_packager()
+        broken = json.loads(json.dumps(self.template))
+        broken['Resources']['TuesdaySchedule']['Properties']['StartDate'] = '2026-12-02T05:00:00Z'
+        with patch.object(Path, 'read_text', return_value=json.dumps(broken)):
+            with self.assertRaisesRegex(ValueError, 'date bounds'):
+                packager.validate_template()
 
     def test_target_inputs_carry_only_context_placeholders_and_backup_label(self):
         for name, props in self.schedules.items():
