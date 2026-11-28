@@ -1,0 +1,328 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "PM-17 scheduler-driven weekly planner: fixed Week 14/15 table, pinned request, one StartExecution per firing; no data, model, secret or query access.",
+  "Parameters": {
+    "CodeBucket": {
+      "Type": "String"
+    },
+    "CodeKey": {
+      "Type": "String"
+    },
+    "PinnedRequest": {
+      "Type": "String",
+      "MinLength": 2,
+      "MaxLength": 3800
+    },
+    "StateMachineArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws[a-z-]*:states:[a-z0-9-]+:[0-9]{12}:stateMachine:fbs-weekly-pipeline"
+    }
+  },
+  "Resources": {
+    "PlannerLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/fbs-weekly-planner",
+        "RetentionInDays": 14
+      }
+    },
+    "PlannerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "fbs-weekly-planner-execution",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ScopedPlanner",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "states:StartExecution"
+                  ],
+                  "Resource": {
+                    "Ref": "StateMachineArn"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fbs-weekly-planner:*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Planner": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "PlannerLogs"
+      ],
+      "Properties": {
+        "FunctionName": "fbs-weekly-planner",
+        "Description": "Validate one scheduler firing and start one pinned fbs-weekly-pipeline execution.",
+        "Runtime": "python3.14",
+        "Architectures": [
+          "x86_64"
+        ],
+        "Handler": "src.pipeline.weekly_planner.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "PlannerRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "CodeBucket"
+          },
+          "S3Key": {
+            "Ref": "CodeKey"
+          }
+        },
+        "MemorySize": 128,
+        "Timeout": 30,
+        "ReservedConcurrentExecutions": 1,
+        "RuntimeManagementConfig": {
+          "UpdateRuntimeOn": "FunctionUpdate"
+        },
+        "Environment": {
+          "Variables": {
+            "PINNED_REQUEST": {
+              "Ref": "PinnedRequest"
+            },
+            "STATE_MACHINE_ARN": {
+              "Ref": "StateMachineArn"
+            }
+          }
+        }
+      }
+    },
+    "PlannerAsync": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "Planner"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 300
+      }
+    },
+    "ScheduleRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "fbs-weekly-planner-schedule",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fbs-weekly-planner-*"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ScopedPlannerInvoke",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Planner",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Week14ProofSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "fbs-weekly-planner-week14-proof",
+        "Description": "One-time Week 14 proof firing; the planner pins every request field except week, cutoff and tokens.",
+        "State": "ENABLED",
+        "ScheduleExpression": "at(2026-11-30T12:00:00)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Planner",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "Week14BackupSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "fbs-weekly-planner-week14-backup",
+        "Description": "Disabled Week 14 backup with label r2 (distinct tokens); enable only after a reviewed proof failure.",
+        "State": "DISABLED",
+        "ScheduleExpression": "at(2026-11-30T15:00:00)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Planner",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\",\"label\":\"r2\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "TuesdaySchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "fbs-weekly-planner-tuesday",
+        "Description": "Tuesday 07:00 New York firing bounded to fire once, for Week 15 on December 8.",
+        "State": "ENABLED",
+        "ScheduleExpression": "cron(0 7 ? * TUE *)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "StartDate": "2026-12-02T05:00:00Z",
+        "EndDate": "2026-12-09T05:00:00Z",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Planner",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "PlannerErrorsAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "fbs-weekly-planner-errors",
+        "AlarmDescription": "Investigation only: a planner refusal or failure. No automatic action, retry or notification.",
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Errors",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "Planner"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching",
+        "ActionsEnabled": false,
+        "AlarmActions": [],
+        "OKActions": [],
+        "InsufficientDataActions": []
+      }
+    }
+  },
+  "Outputs": {
+    "PlannerFunction": {
+      "Value": {
+        "Ref": "Planner"
+      }
+    },
+    "PlannerArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Planner",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,284 @@
+"""Offline planner stack structure, schedule firings, IAM boundaries, deterministic package and protected-file guard."""
+
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+import fnmatch
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+from zoneinfo import ZoneInfo
+
+from src.pipeline import weekly_planner as planner
+from tests import test_weekly_planner as planner_tests
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE_COMMIT = 'c1fdc3ec1b340fe69868c80033439b786302d00e'
+PROTECTED = ('infra/cloud-weekly.yaml', 'src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py',
+             'src/pipeline/run_contract.py', 'src/pipeline/model_contract.py', 'src/pipeline/cloud_ingestion.py',
+             'src/ingestion/cfbd.py', 'src/evaluation/week13.py')
+NEW_YORK = ZoneInfo('America/New_York')
+RESOURCES = {
+    'PlannerLogs': 'AWS::Logs::LogGroup', 'PlannerRole': 'AWS::IAM::Role', 'Planner': 'AWS::Lambda::Function',
+    'PlannerAsync': 'AWS::Lambda::EventInvokeConfig', 'ScheduleRole': 'AWS::IAM::Role',
+    'Week14ProofSchedule': 'AWS::Scheduler::Schedule', 'Week14BackupSchedule': 'AWS::Scheduler::Schedule',
+    'TuesdaySchedule': 'AWS::Scheduler::Schedule', 'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
+}
+PLACEHOLDERS = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_arn': '<aws.scheduler.schedule-arn>',
+                'execution_id': '<aws.scheduler.execution-id>', 'attempt': '<aws.scheduler.attempt-number>'}
+DAYS = ('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
+
+
+def load_packager():
+    spec = importlib.util.spec_from_file_location('planner_packager', ROOT/'bin/package_cloud_weekly_planner.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def utc(text):
+    return datetime.fromisoformat(text)
+
+
+def cron_firings(expression, zone, start, end):
+    """Enumerate a Scheduler cron(minute hour ? * DAY *) expression in local wall time within [start, end)."""
+    match = re.fullmatch(r'cron\(([0-9]+) ([0-9]+) \? \* ([A-Z]{3}) \*\)', expression)
+    minute, hour, weekday = int(match[1]), int(match[2]), DAYS.index(match[3])
+    day, firings = start.astimezone(zone).date() - timedelta(days=1), []
+    while True:
+        local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+        if local >= end:
+            return firings
+        if day.weekday() == weekday and local >= start:
+            firings.append(local.astimezone(timezone.utc))
+        day += timedelta(days=1)
+
+
+def at_firing(expression, zone):
+    match = re.fullmatch(r'at\(([0-9T:-]+)\)', expression)
+    return datetime.fromisoformat(match[1]).replace(tzinfo=zone).astimezone(timezone.utc)
+
+
+def statements(role):
+    return [s for p in role['Properties']['Policies'] for s in p['PolicyDocument']['Statement']]
+
+
+class PlannerTemplateTests(unittest.TestCase):
+    def setUp(self):
+        self.template = json.loads((ROOT/'infra/cloud-weekly-planner.yaml').read_text())
+        self.resources = self.template['Resources']
+        self.schedules = {n: r['Properties'] for n, r in self.resources.items() if r['Type'] == 'AWS::Scheduler::Schedule'}
+
+    def test_template_parses_with_exactly_nine_named_resources(self):
+        self.assertEqual({n: r['Type'] for n, r in self.resources.items()}, RESOURCES)
+        self.assertEqual(set(self.template['Parameters']), {'CodeBucket', 'CodeKey', 'PinnedRequest', 'StateMachineArn'})
+        load_packager().validate_template()
+        text = (ROOT/'infra/cloud-weekly-planner.yaml').read_text()
+        self.assertEqual(text, json.dumps(self.template, indent=2)+'\n')  # same JSON style as the other stacks
+        # The existing disabled fbs-weekly-pipeline schedule is neither redefined nor referenced.
+        self.assertNotIn('fbs-weekly-pipeline', {p['Name'] for p in self.schedules.values()})
+        self.assertNotIn('"Schedule"', text)
+
+    def test_schedule_expressions_time_zones_windows_and_states(self):
+        expected = {
+            'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED'),
+            'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED'),
+            'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED'),
+        }
+        self.assertEqual(set(self.schedules), set(expected))
+        for name, (schedule, expression, state) in expected.items():
+            with self.subTest(schedule=name):
+                props = self.schedules[name]
+                self.assertEqual((props['Name'], props['ScheduleExpression'], props['State']), (schedule, expression, state))
+                self.assertEqual(props['ScheduleExpressionTimezone'], 'America/New_York')
+                self.assertEqual(props['FlexibleTimeWindow'], {'Mode': 'OFF'})
+                self.assertNotIn('ActionAfterCompletion', props)
+                self.assertNotIn('GroupName', props)
+        tuesday = self.schedules['TuesdaySchedule']
+        self.assertEqual((tuesday['StartDate'], tuesday['EndDate']), ('2026-12-02T05:00:00Z', '2026-12-09T05:00:00Z'))
+        for name in ('Week14ProofSchedule', 'Week14BackupSchedule'):
+            self.assertNotIn('StartDate', self.schedules[name])
+            self.assertNotIn('EndDate', self.schedules[name])
+
+    def test_target_inputs_carry_only_context_placeholders_and_backup_label(self):
+        for name, props in self.schedules.items():
+            with self.subTest(schedule=name):
+                target = props['Target']
+                self.assertEqual(target['Arn'], {'Fn::GetAtt': ['Planner', 'Arn']})
+                self.assertEqual(target['RoleArn'], {'Fn::GetAtt': ['ScheduleRole', 'Arn']})
+                label = {'label': 'r2'} if name == 'Week14BackupSchedule' else {}
+                self.assertEqual(json.loads(target['Input']), dict(PLACEHOLDERS, **label))
+
+    def test_retry_policies_async_retries_concurrency_and_runtime(self):
+        for name, props in self.schedules.items():
+            self.assertEqual(props['Target']['RetryPolicy'], {'MaximumRetryAttempts': 2, 'MaximumEventAgeInSeconds': 300})
+        invoke = self.resources['PlannerAsync']['Properties']
+        self.assertEqual((invoke['FunctionName'], invoke['Qualifier']), ({'Ref': 'Planner'}, '$LATEST'))
+        self.assertEqual((invoke['MaximumRetryAttempts'], invoke['MaximumEventAgeInSeconds']), (0, 300))
+        fn = self.resources['Planner']['Properties']
+        self.assertEqual((fn['Runtime'], fn['MemorySize'], fn['Timeout'], fn['ReservedConcurrentExecutions']),
+                         ('python3.14', 128, 30, 1))
+        self.assertEqual(fn['Handler'], 'src.pipeline.weekly_planner.handler')
+        self.assertEqual(fn['Environment']['Variables'], {'PINNED_REQUEST': {'Ref': 'PinnedRequest'},
+                                                          'STATE_MACHINE_ARN': {'Ref': 'StateMachineArn'}})
+        logs = self.resources['PlannerLogs']['Properties']
+        self.assertEqual((logs['LogGroupName'], logs['RetentionInDays']), ('/aws/lambda/fbs-weekly-planner', 14))
+        pattern = self.template['Parameters']['StateMachineArn']['AllowedPattern']
+        self.assertRegex(planner_tests.MACHINE, r'\A' + pattern + r'\Z')
+
+    def test_alarm_actions_are_disabled(self):
+        alarm = self.resources['PlannerErrorsAlarm']['Properties']
+        self.assertIs(alarm['ActionsEnabled'], False)
+        self.assertEqual((alarm['AlarmActions'], alarm['OKActions'], alarm['InsufficientDataActions']), ([], [], []))
+        self.assertEqual((alarm['Namespace'], alarm['MetricName']), ('AWS/Lambda', 'Errors'))
+        self.assertEqual(alarm['Dimensions'], [{'Name': 'FunctionName', 'Value': {'Ref': 'Planner'}}])
+
+    def test_tuesday_cron_fires_exactly_once_on_december_8(self):
+        props = self.schedules['TuesdaySchedule']
+        zone = ZoneInfo(props['ScheduleExpressionTimezone'])
+        firings = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
+        self.assertEqual(firings, [utc('2026-12-08T12:00:00Z')])
+        # Without the bounds the same expression would also fire on December 1 and 15.
+        unbounded = cron_firings(props['ScheduleExpression'], zone, utc('2026-11-30T00:00:00Z'), utc('2026-12-16T00:00:00Z'))
+        self.assertEqual(unbounded, [utc('2026-12-01T12:00:00Z'), utc('2026-12-08T12:00:00Z'), utc('2026-12-15T12:00:00Z')])
+
+    def test_each_schedule_firing_plans_its_expected_week_and_tokens(self):
+        expected = {'Week14ProofSchedule': ('2026-11-30T17:00:00Z', 14, 'fbs-sched-2026-w14', '2026-11-30T17:45:00Z'),
+                    'Week14BackupSchedule': ('2026-11-30T20:00:00Z', 14, 'fbs-sched-2026-w14-r2', '2026-11-30T20:45:00Z'),
+                    'TuesdaySchedule': ('2026-12-08T12:00:00Z', 15, 'fbs-sched-2026-w15', '2026-12-08T12:45:00Z')}
+        trust = self.resources['ScheduleRole']['Properties']['AssumeRolePolicyDocument']['Statement'][0]
+        source_pattern = trust['Condition']['ArnLike']['aws:SourceArn']['Fn::Sub'].replace(
+            '${AWS::Partition}', 'aws').replace('${AWS::Region}', 'us-east-1').replace('${AWS::AccountId}', '000000000000')
+        for name, (moment, week, token, cutoff) in expected.items():
+            with self.subTest(schedule=name):
+                props = self.schedules[name]
+                zone = ZoneInfo(props['ScheduleExpressionTimezone'])
+                if props['ScheduleExpression'].startswith('at('):
+                    fired = at_firing(props['ScheduleExpression'], zone)
+                else:
+                    fired, = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
+                self.assertEqual(fired, utc(moment))
+                arn = 'arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + props['Name']
+                self.assertTrue(fnmatch.fnmatchcase(arn, source_pattern))
+                rendered = props['Target']['Input'].replace('<aws.scheduler.scheduled-time>', moment).replace(
+                    '<aws.scheduler.schedule-arn>', arn).replace('<aws.scheduler.execution-id>', 'd32c5kddcf5bb8c3').replace(
+                    '<aws.scheduler.attempt-number>', '1')
+                client = planner_tests.StubStates()
+                result = planner.run(json.loads(rendered), planner_tests.environ(), fired, lambda: client, lambda line: None)
+                self.assertEqual((result['week'], result['run_token']), (week, token))
+                request = json.loads(client.calls[0]['input'])
+                self.assertEqual((request['forecast_cutoff'], request['scoring_source']['capture_token']), (cutoff, token+'-capture'))
+        self.assertFalse(fnmatch.fnmatchcase('arn:aws:scheduler:us-east-1:000000000000:schedule/default/fbs-weekly-pipeline',
+                                             source_pattern))
+
+
+class PlannerIamTests(unittest.TestCase):
+    def setUp(self):
+        self.resources = json.loads((ROOT/'infra/cloud-weekly-planner.yaml').read_text())['Resources']
+
+    def test_each_role_allows_only_its_actions_on_its_resources(self):
+        planner_role = statements(self.resources['PlannerRole'])
+        self.assertEqual([(s['Effect'], s['Action'], s['Resource']) for s in planner_role], [
+            ('Allow', ['states:StartExecution'], {'Ref': 'StateMachineArn'}),
+            ('Allow', ['logs:CreateLogStream', 'logs:PutLogEvents'], {'Fn::Sub':
+                'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fbs-weekly-planner:*'}),
+        ])
+        schedule_role = statements(self.resources['ScheduleRole'])
+        self.assertEqual([(s['Effect'], s['Action'], s['Resource']) for s in schedule_role],
+                         [('Allow', ['lambda:InvokeFunction'], {'Fn::GetAtt': ['Planner', 'Arn']})])
+
+    def test_no_data_secret_query_iam_or_wildcard_permissions(self):
+        for role in ('PlannerRole', 'ScheduleRole'):
+            props = self.resources[role]['Properties']
+            self.assertNotIn('ManagedPolicyArns', props)
+            self.assertNotIn('PermissionsBoundary', props)
+            for statement in statements(self.resources[role]):
+                self.assertEqual(set(statement), {'Effect', 'Action', 'Resource'})
+                for action in statement['Action']:
+                    self.assertNotIn('*', action)
+                    self.assertFalse(action.startswith(('s3:', 'secretsmanager:', 'athena:', 'iam:', 'glue:', 'sagemaker:')))
+                    if action.startswith('lambda:'):
+                        self.assertEqual((role, action), ('ScheduleRole', 'lambda:InvokeFunction'))
+                resource = json.dumps(statement['Resource'])
+                if '*' in resource:
+                    self.assertTrue(statement['Action'][0].startswith('logs:'), resource)
+                    self.assertTrue(resource.endswith('/aws/lambda/fbs-weekly-planner:*"}'), resource)
+                self.assertNotEqual(statement['Resource'], '*')
+
+    def test_trust_policies_name_one_service_and_bind_the_schedule_source(self):
+        lambda_trust, = self.resources['PlannerRole']['Properties']['AssumeRolePolicyDocument']['Statement']
+        self.assertEqual(lambda_trust, {'Effect': 'Allow', 'Principal': {'Service': 'lambda.amazonaws.com'},
+                                        'Action': 'sts:AssumeRole'})
+        schedule_trust, = self.resources['ScheduleRole']['Properties']['AssumeRolePolicyDocument']['Statement']
+        self.assertEqual(schedule_trust['Principal'], {'Service': 'scheduler.amazonaws.com'})
+        self.assertEqual(schedule_trust['Action'], 'sts:AssumeRole')
+        self.assertEqual(schedule_trust['Condition'], {
+            'StringEquals': {'aws:SourceAccount': {'Ref': 'AWS::AccountId'}},
+            'ArnLike': {'aws:SourceArn': {'Fn::Sub':
+                'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fbs-weekly-planner-*'}}})
+
+
+class PlannerPackagerTests(unittest.TestCase):
+    def setUp(self):
+        self.packager = load_packager()
+
+    def test_archive_has_exactly_three_files_with_deterministic_bytes(self):
+        first, second = self.packager.archive_bytes(), self.packager.archive_bytes()
+        self.assertEqual(first, second)
+        self.assertEqual(self.packager.checked_archive(), first)
+        with zipfile.ZipFile(io.BytesIO(first)) as archive:
+            self.assertEqual(archive.namelist(), ['src/__init__.py', 'src/pipeline/__init__.py', 'src/pipeline/weekly_planner.py'])
+            for info in archive.infolist():
+                self.assertEqual((info.date_time, info.compress_type), ((1980, 1, 1, 0, 0, 0), zipfile.ZIP_STORED))
+                self.assertEqual(archive.read(info), (ROOT/info.filename).read_bytes())
+
+    def test_build_writes_only_a_new_ignored_directory_and_repeats_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()  # macOS /var is a symlink, which the packager rightly refuses
+            for name in (*self.packager.SOURCE_FILES, self.packager.TEMPLATE):
+                (root/name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT/name, root/name)
+            with patch.object(self.packager, 'ROOT', root), redirect_stdout(io.StringIO()):
+                first = self.packager.build(root/'data/processed/planner-a')
+                second = self.packager.build(root/'data/processed/planner-b')
+                self.assertEqual(first.read_bytes(), second.read_bytes())
+                self.assertEqual(first.read_bytes(), self.packager.archive_bytes())
+                report = json.loads((first.parent/'package-report.json').read_text())
+                self.assertIs(report['deployed'], False)
+                self.assertEqual(report['packaged_dependencies'], [])
+                for bad in (root/'data/processed/planner-a', root/'data/processed', root/'elsewhere'):
+                    with self.assertRaises(ValueError):
+                        self.packager.build(bad)
+                (root/'src/pipeline/weekly_planner.py').write_text('from src.pipeline import weekly_contract\n')
+                with self.assertRaisesRegex(ValueError, 'imports'):
+                    self.packager.validate_sources()
+            self.assertEqual(sorted(p.name for p in (root/'data/processed').iterdir()), ['planner-a', 'planner-b'])
+
+    def test_planner_import_pulls_in_no_project_or_dataset_code(self):
+        code = ('import json, sys; import src.pipeline.weekly_planner; '
+                'print(json.dumps(sorted(m for m in sys.modules if m == "src" or m.startswith("src.") '
+                'or m.split(".")[0] in ("pandas", "numpy", "sklearn", "requests"))))')
+        output = subprocess.run([sys.executable, '-B', '-c', code], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        self.assertEqual(json.loads(output), ['src', 'src.pipeline', 'src.pipeline.weekly_planner'])
+        self.packager.validate_sources()
+
+
+class ProtectedFileTests(unittest.TestCase):
+    def test_protected_files_are_byte_identical_to_the_base_commit(self):
+        for path in PROTECTED:
+            with self.subTest(path=path):
+                original = subprocess.run(['git', 'show', f'{BASE_COMMIT}:{path}'], cwd=ROOT, check=True,
+                                          capture_output=True).stdout
+                self.assertEqual((ROOT/path).read_bytes(), original)
+
+
+if __name__ == '__main__':
+    unittest.main()

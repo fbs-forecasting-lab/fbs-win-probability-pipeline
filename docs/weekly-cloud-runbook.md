@@ -208,6 +208,183 @@ Alerts must request investigation and an approval/evidence review, never retrain
 Cleanup requires separate authorization; no deletion or recurring activation is
 included in this proposal.
 
+## Scheduler planner (PM-17)
+
+**Prepared and tested offline only; not deployed.** The planner replaces hand-built
+weekly requests with one rule: a scheduler firing chooses the week, and everything
+else stays pinned. It changes nothing in the deployed `fbs-weekly-pipeline` stack.
+The existing **DISABLED** `fbs-weekly-pipeline` schedule stays as it is.
+
+### Design
+
+EventBridge Scheduler invokes the Lambda `fbs-weekly-planner` asynchronously.
+The function is `src/pipeline/weekly_planner.py`, and its package holds only
+`src/__init__.py`, `src/pipeline/__init__.py` and that module. It uses only the
+standard library and the runtime's boto3. It never imports the weekly contract
+or any preparation/dataset code. It validates everything before it creates a
+client, then sends **one** `states:StartExecution` to the existing workflow.
+
+- **Input.** Scheduler sends `scheduled_time`, `schedule_arn`, `execution_id` and
+  `attempt` from its context attributes, plus an optional `label`
+  (`^[a-z0-9]{1,8}$`). Any other key is refused.
+- **Week.** A fixed UTC table allows only Week 14 `[2026-11-30T08:00Z,
+  2026-12-07T08:00Z)` and Week 15 `[2026-12-07T08:00Z, 2026-12-14T08:00Z)`. These
+  are CFBD weeks, Monday 03:00 to Monday 03:00 America/New_York, with no DST
+  change. Week 13, earlier weeks and postseason times are refused. **Confirm the
+  table against the CFBD 2026 calendar before deployment.**
+- **Cutoff.** `forecast_cutoff` is `scheduled_time` + 2,700 s (45 minutes).
+- **Identities.** The run token and execution name are
+  `fbs-sched-2026-w<NN>[-<label>]`. The capture token adds `-capture`. Both are
+  deterministic and satisfy the worker token rule. Neither matches any PM-05,
+  PM-07b or PM-16 token.
+- **Pinned values.** `PINNED_REQUEST` (JSON) holds schema version 1, season 2026,
+  retrospective-demo permission, the five 2021–2025 history captures and the
+  approved model reference. `STATE_MACHINE_ARN` names `fbs-weekly-pipeline`.
+- **Request.** Exactly the worker's ten keys, with capture-mode scoring and
+  `previous_run: null`. It is encoded compactly with sorted keys, like the PM-16
+  request, so a retried firing sends byte-identical input.
+- **Log.** Each invocation writes one JSON line with:
+  - the scheduled time, schedule ARN, scheduler execution ID, attempt and label
+  - the week, run token, cutoff and request SHA-256
+  - the outcome, plus the execution ARN or the refusal reason
+
+  The line never includes pinned hashes, credentials or unvalidated input.
+
+The private parameter value is in ignored
+`data/processed/pm17-week14-schedule/planner-parameters.json`. It was built,
+read-only, from the pinned values in PM-16's `weekly-request.json` (SHA-256
+`b0f891b7…a680f`). It is 2,508 characters, inside Lambda's 4 KB environment
+limit. It holds only `PinnedRequest`. `CodeBucket`, `CodeKey` and
+`StateMachineArn` are added during deployment review. Until then `create-stack`
+fails on missing parameters before it creates any resource.
+
+### Stack `fbs-weekly-planner` (nine resources)
+
+| Resource | Key settings |
+| --- | --- |
+| Log group `/aws/lambda/fbs-weekly-planner` | 14-day retention, retained on delete |
+| Role `fbs-weekly-planner-execution` | Trusts Lambda; allows only `states:StartExecution` on `StateMachineArn` and log writes to its own group |
+| Lambda `fbs-weekly-planner` | python3.14 x86_64, 128 MB, 30 s, reserved concurrency 1 |
+| Async invoke config | 0 retries, 300 s maximum event age |
+| Role `fbs-weekly-planner-schedule` | Trusts Scheduler with `aws:SourceAccount` and `aws:SourceArn` `schedule/default/fbs-weekly-planner-*`; allows only `lambda:InvokeFunction` on the planner |
+| `fbs-weekly-planner-week14-proof` | `at(2026-11-30T12:00:00)` New York = 17:00Z; **ENABLED**; no label |
+| `fbs-weekly-planner-week14-backup` | `at(2026-11-30T15:00:00)` New York = 20:00Z; **DISABLED**; label `r2` |
+| `fbs-weekly-planner-tuesday` | `cron(0 7 ? * TUE *)` New York, StartDate 2026-12-02T05:00Z, EndDate 2026-12-09T05:00Z; **ENABLED**; no label |
+| Alarm `fbs-weekly-planner-errors` | Lambda `Errors` ≥ 1 in 60 s; `ActionsEnabled: false` |
+
+All three schedules share these settings:
+
+- America/New_York time with `FlexibleTimeWindow` OFF
+- retry policy: 2 retries, 300 s maximum event age
+- default `ActionAfterCompletion`
+
+The planned firings are:
+
+- **Proof.** Plans Week 14 with cutoff 17:45Z, token `fbs-sched-2026-w14` and
+  capture `fbs-sched-2026-w14-capture`.
+- **Backup.** Plans `fbs-sched-2026-w14-r2` with cutoff 20:45Z, a separate run
+  with its own capture.
+- **Tuesday.** Its date bounds leave exactly one firing: December 8, 07:00 New
+  York (12:00Z). That plans Week 15 with cutoff 12:45Z and token
+  `fbs-sched-2026-w15`.
+
+### Refusal rules
+
+The planner raises, and starts nothing, when any of these holds:
+
+- a key is missing or extra, or the label is invalid
+- `scheduled_time` is not a UTC `…Z` timestamp. That covers naive or offset
+  forms, hour 24 and impossible dates.
+- the schedule ARN is not a default-group `fbs-weekly-planner-*` schedule
+- the execution ID or attempt number is malformed
+- the time is outside Weeks 14–15, or the cutoff would fall after the week ends
+- the invocation is more than 300 s after, or more than 60 s before, its
+  scheduled time
+- `PINNED_REQUEST` is invalid. That covers a missing or extra key, any
+  `previous_run`, duplicate JSON keys or NaN, a season other than 2026, history
+  that is not 2021–2025 in order, or bad hex or manifest names.
+- `STATE_MACHINE_ARN` is not the `fbs-weekly-pipeline` state machine
+- StartExecution returns `ExecutionAlreadyExists` (a closed run or different
+  input under the same name), any other client or connection error, or an
+  unexpected execution ARN
+
+If the same name and input arrive while that execution is still running, Step
+Functions returns the original execution, which counts as success. The SDK
+client makes one attempt only. A failed asynchronous invocation is not retried
+(0 retries). Scheduler retries only its own failure to invoke the function.
+Whatever happens, the next step is a review by execution name. Nobody picks a
+new token.
+
+### Kill switch
+
+Set the planner's reserved concurrency to **0**:
+
+```bash
+aws lambda put-function-concurrency --region us-east-1 \
+  --function-name fbs-weekly-planner --reserved-concurrent-executions 0
+```
+
+After that, invocations are throttled. Queued events expire after 300 s and are
+discarded, so no StartExecution can happen. Restoring concurrency 1 does not
+replay a missed firing: a late replay would be refused anyway. The worker's own
+kill switch (weekly worker concurrency 0, above) is separate and unchanged.
+
+### Verification steps (described here, not run)
+
+1. **Local.** Run the full offline suite and both validators:
+
+   ```bash
+   .venv/bin/python -B -m unittest tests.test_weekly_planner tests.test_weekly_planner_packaging -v
+   .venv/bin/python -B -m unittest discover -s tests -v
+   .venv/bin/python -B bin/package_cloud_weekly.py --validate-only
+   .venv/bin/python -B bin/package_cloud_weekly_planner.py --validate-only
+   .venv/bin/python -B bin/package_cloud_weekly_planner.py --output-dir data/processed/pm17-planner-package
+   ```
+
+   The ZIP is stored (not deflated) with fixed metadata, so its SHA-256 depends
+   only on the three source files. Record that hash in the review.
+2. **Calendar.** In a separately approved read-only check, confirm the Week 14
+   and Week 15 windows against the CFBD 2026 calendar. If the windows differ,
+   stop and change the table under review.
+3. **Model.** Read the deployed worker's `APPROVED_MODEL_REFERENCE` and confirm
+   it equals the pinned `model_reference`. Print only the comparison result.
+4. **Upload and deploy.** After approval, upload the reviewed ZIP once with
+   `--if-none-match '*'` and verify the full readback hash. Add the three
+   reviewed parameters to the private file, then create the stack:
+
+   ```bash
+   aws cloudformation create-stack --region us-east-1 \
+     --stack-name fbs-weekly-planner --template-body file://infra/cloud-weekly-planner.yaml \
+     --parameters file://data/processed/pm17-week14-schedule/planner-parameters.json \
+     --capabilities CAPABILITY_NAMED_IAM --on-failure DO_NOTHING
+   ```
+
+5. **Post-deploy.** Check every setting before 2026-11-30 12:00 New York:
+   - exactly nine resources
+   - the planner's runtime, memory, timeout and code hash, and its environment
+     variable names only, not their values
+   - concurrency 1 and the async config (0 retries, 300 s)
+   - each schedule's state, expression, time zone, date bounds, retry policy and
+     input
+   - both role policies exactly
+   - the alarm still has `ActionsEnabled: false`
+   - the `fbs-weekly-pipeline` schedule is still DISABLED
+6. **Proof firing.** Read the single planner log line. Describe execution
+   `fbs-sched-2026-w14` by name and compare its input SHA-256 with the logged
+   `request_sha256`. Then follow the existing evidence checks:
+   - one ingestion invocation and capture token `fbs-sched-2026-w14-capture`
+   - the cutoff is 17:45Z
+   - the summary is withheld
+7. **Backup.** Enable it only through a reviewed stack update, and only if the
+   proof was refused before StartExecution and no `fbs-sched-2026-w14` execution
+   exists. It creates a second Week 14 run, so record why.
+8. **Tuesday firing.** On December 8, repeat step 6 for `fbs-sched-2026-w15`
+   with cutoff 12:45Z.
+
+At-schedules stay in place after they fire, because the default
+`ActionAfterCompletion` deletes nothing. Removing the stack or schedules needs
+separate authorization.
+
 Official references: [Free-plan serverless coverage](https://aws.amazon.com/free/serverless/),
 [Standard execution identity](https://docs.aws.amazon.com/step-functions/latest/apireference/API_StartExecution.html),
 [Scheduler universal targets](https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-targets-universal.html).
