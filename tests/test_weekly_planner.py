@@ -119,7 +119,7 @@ class PlannerCase(unittest.TestCase):
 class WeekTableTests(PlannerCase):
     def test_week_boundaries_are_half_open_utc_windows(self):
         cases = {'2026-11-30T07:59:59.999999Z': None, '2026-11-30T08:00:00Z': 14, '2026-12-07T07:59:59Z': 14,
-                 '2026-12-07T08:00:00Z': 15, '2026-12-14T07:59:59.999999Z': 15, '2026-12-14T08:00:00Z': None}
+                 '2026-12-07T08:00:00Z': 15, '2026-12-12T07:59:59Z': 15, '2026-12-12T08:00:00Z': None}
         for scheduled, week in cases.items():
             with self.subTest(scheduled=scheduled):
                 if week is None:
@@ -130,15 +130,21 @@ class WeekTableTests(PlannerCase):
                 else:
                     self.assertEqual(planner.week_for(at(scheduled)), week)
 
-    def test_each_week_runs_monday_0300_new_york_to_next_monday(self):
+    def test_week_edges_match_the_cfbd_2026_calendar_in_new_york_time(self):
         self.assertEqual(set(planner.WINDOWS), {14, 15})
         self.assertEqual(planner.WINDOWS[14][1], planner.WINDOWS[15][0])
+        # Week 14 runs Monday 03:00 to Monday 03:00. Week 15 starts Monday 03:00 and
+        # ends Saturday 03:00, when the CFBD postseason begins (2026-12-12T08:00Z).
+        expected = {14: (timedelta(days=7), (0, 0)), 15: (timedelta(days=5), (0, 5))}
         for week, (start, end) in planner.WINDOWS.items():
-            self.assertEqual(end - start, timedelta(days=7))
-            for edge in (start, end):
+            length, weekdays = expected[week]
+            self.assertEqual(end - start, length)
+            for edge, weekday in zip((start, end), weekdays):
                 local = edge.astimezone(NEW_YORK)
-                self.assertEqual((local.weekday(), local.hour, local.minute, local.second, local.microsecond), (0, 3, 0, 0, 0))
+                self.assertEqual((local.weekday(), local.hour, local.minute, local.second, local.microsecond),
+                                 (weekday, 3, 0, 0, 0))
                 self.assertEqual(local.utcoffset(), timedelta(hours=-5))  # EST throughout: no DST change
+        self.assertEqual(planner.WINDOWS[15][1], at('2026-12-12T08:00:00Z'))
 
     def test_recorded_week13_kickoffs_fall_in_week13_and_are_refused(self):
         week13_start, week13_end = planner.WINDOWS[14][0] - timedelta(days=7), planner.WINDOWS[14][0]
@@ -151,8 +157,8 @@ class WeekTableTests(PlannerCase):
                 self.assertIn('outside the fixed Week 14/15', message)
 
     def test_week13_and_postseason_times_are_refused(self):
-        for scheduled in ('2026-11-23T08:00:00Z', '2026-11-30T07:00:00Z', '2026-12-14T17:00:00Z',
-                          '2026-12-19T17:00:00Z', '2027-01-19T00:30:00Z', '2025-12-01T17:00:00Z'):
+        for scheduled in ('2026-11-23T08:00:00Z', '2026-11-30T07:00:00Z', '2026-12-13T17:00:00Z',
+                          '2026-12-14T17:00:00Z', '2026-12-19T17:00:00Z', '2027-01-19T00:30:00Z', '2025-12-01T17:00:00Z'):
             with self.subTest(scheduled=scheduled):
                 self.assertIn('outside the fixed Week 14/15', self.refused(firing(scheduled), now=at(scheduled))[0])
 
@@ -170,8 +176,13 @@ class CutoffTests(PlannerCase):
                 self.assertLess(at(cutoff), planner.WINDOWS[week][1])
 
     def test_cutoff_after_the_week_end_is_refused(self):
-        message, _ = self.refused(firing('2026-12-14T07:30:00Z'), now=at('2026-12-14T07:30:00Z'))
-        self.assertIn('after the scheduled week ends', message)
+        # Each firing is inside its week, but its cutoff (08:15Z) falls after the week ends at 08:00Z.
+        for scheduled, week in (('2026-12-07T07:30:00Z', 14), ('2026-12-12T07:30:00Z', 15)):
+            with self.subTest(scheduled=scheduled):
+                self.assertEqual(planner.week_for(at(scheduled)), week)
+                self.assertGreater(at(scheduled) + planner.CUTOFF_DELAY, planner.WINDOWS[week][1])
+                message, _ = self.refused(firing(scheduled), now=at(scheduled))
+                self.assertIn('after the scheduled week ends', message)
 
     def test_invocation_timing_allows_300s_late_and_60s_early_only(self):
         scheduled = at('2026-11-30T17:00:00Z')

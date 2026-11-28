@@ -21,13 +21,15 @@ import boto3
 from botocore.config import Config
 
 SEASON = 2026
-# Fixed CFBD week windows, half-open [start, end) in UTC. CFBD weeks run Monday
-# 03:00 America/New_York to the next Monday 03:00; both weeks are in EST (UTC-5),
-# with no DST change. Confirm this table against the CFBD 2026 calendar before
-# deployment. Do not extend it or derive weeks at runtime.
+# Fixed CFBD week windows, half-open [start, end) in UTC, confirmed on 2026-11-28
+# against the CFBD 2026 calendar, file sha256
+# 94f31795379709068f63b4e3740eea11d2f13c4d5f6b8223b9764bdd3146e00a. Week 14 runs Monday 03:00 to Monday 03:00
+# America/New_York. Week 15 is shorter: it ends Saturday 03:00 because postseason
+# begins 2026-12-12T08:00Z. Both weeks are in EST (UTC-5), with no DST change.
+# Do not extend this table or derive weeks at runtime.
 WEEKS = {
     14: ('2026-11-30T08:00:00Z', '2026-12-07T08:00:00Z'),
-    15: ('2026-12-07T08:00:00Z', '2026-12-14T08:00:00Z'),
+    15: ('2026-12-07T08:00:00Z', '2026-12-12T08:00:00Z'),
 }
 WINDOWS = {week: tuple(datetime.fromisoformat(edge) for edge in span) for week, span in WEEKS.items()}
 CUTOFF_DELAY = timedelta(seconds=2700)

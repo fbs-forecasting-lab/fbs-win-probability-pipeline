@@ -228,10 +228,21 @@ client, then sends **one** `states:StartExecution` to the existing workflow.
   `attempt` from its context attributes, plus an optional `label`
   (`^[a-z0-9]{1,8}$`). Any other key is refused.
 - **Week.** A fixed UTC table allows only Week 14 `[2026-11-30T08:00Z,
-  2026-12-07T08:00Z)` and Week 15 `[2026-12-07T08:00Z, 2026-12-14T08:00Z)`. These
-  are CFBD weeks, Monday 03:00 to Monday 03:00 America/New_York, with no DST
-  change. Week 13, earlier weeks and postseason times are refused. **Confirm the
-  table against the CFBD 2026 calendar before deployment.**
+  2026-12-07T08:00Z)` and Week 15 `[2026-12-07T08:00Z, 2026-12-12T08:00Z)`. Week 14
+  runs Monday 03:00 to Monday 03:00 America/New_York. Week 15 is shorter: it runs
+  Monday 03:00 to Saturday 03:00, because the CFBD postseason begins
+  2026-12-12T08:00Z. Both weeks are in EST, with no DST change. Week 13, earlier
+  weeks and postseason times are refused. The table must not be extended.
+- **Calendar confirmation.** On 2026-11-28 a read-only preflight saved the CFBD
+  2026 calendar to ignored
+  `data/processed/pm17-week14-schedule/preflight/cfbd-calendar-2026.json`
+  (SHA-256 `94f31795379709068f63b4e3740eea11d2f13c4d5f6b8223b9764bdd3146e00a`).
+  It lists regular Week 14 as 2026-11-30T08:00Z to 2026-12-07T07:59Z, regular
+  Week 15 as 2026-12-07T08:00Z to 2026-12-12T07:59Z, and the postseason starting
+  2026-12-12T08:00Z. The table above matches it.
+- **Army–Navy.** The December 8 run includes Army–Navy only if CFBD tags that
+  game week 15, regular season. Otherwise the run may validly score zero games;
+  that is not a failure.
 - **Cutoff.** `forecast_cutoff` is `scheduled_time` + 2,700 s (45 minutes).
 - **Identities.** The run token and execution name are
   `fbs-sched-2026-w<NN>[-<label>]`. The capture token adds `-capture`. Both are
@@ -343,9 +354,9 @@ kill switch (weekly worker concurrency 0, above) is separate and unchanged.
 
    The ZIP is stored (not deflated) with fixed metadata, so its SHA-256 depends
    only on the three source files. Record that hash in the review.
-2. **Calendar.** In a separately approved read-only check, confirm the Week 14
-   and Week 15 windows against the CFBD 2026 calendar. If the windows differ,
-   stop and change the table under review.
+2. **Calendar.** Done on 2026-11-28 (see **Calendar confirmation** above): the
+   Week 15 end moved to 2026-12-12T08:00Z to match CFBD. If a later read-only
+   check shows different windows, stop and change the table under review.
 3. **Model.** Read the deployed worker's `APPROVED_MODEL_REFERENCE` and confirm
    it equals the pinned `model_reference`. Print only the comparison result.
 4. **Upload and deploy.** After approval, upload the reviewed ZIP once with
