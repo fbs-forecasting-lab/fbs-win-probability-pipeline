@@ -210,7 +210,9 @@ included in this proposal.
 
 ## Scheduler planner (PM-17)
 
-**Prepared and tested offline only; not deployed.** The planner replaces hand-built
+**Deployed in AWS on 2026-11-28 (UTC); its first scheduled run succeeded on
+2026-11-30 (see [First scheduled run (Week 14)](#first-scheduled-run-week-14)).**
+The planner replaces hand-built
 weekly requests with one rule: a scheduler firing chooses the week, and everything
 else stays pinned. It changes nothing in the deployed `fbs-weekly-pipeline` stack.
 The existing **DISABLED** `fbs-weekly-pipeline` schedule stays as it is.
