@@ -423,7 +423,7 @@ discarded, so no StartExecution can happen. Restoring concurrency 1 does not
 replay a missed firing: a late replay would be refused anyway. The worker's own
 kill switch (weekly worker concurrency 0, above) is separate and unchanged.
 
-### Verification steps (described here, not run)
+### Verification steps (1–6 run 2026-11-28 to 2026-11-30 UTC; see [First scheduled run (Week 14)](#first-scheduled-run-week-14))
 
 1. **Local.** Run the full offline suite and both validators:
 
