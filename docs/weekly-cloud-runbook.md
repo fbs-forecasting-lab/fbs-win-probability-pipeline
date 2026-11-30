@@ -233,7 +233,7 @@ client, then sends **one** `states:StartExecution` to the existing workflow.
   Monday 03:00 to Saturday 03:00, because the CFBD postseason begins
   2026-12-12T08:00Z. Both weeks are in EST, with no DST change. Week 13, earlier
   weeks and postseason times are refused. The table must not be extended.
-- **Calendar confirmation.** On 2026-11-28 a read-only preflight saved the CFBD
+- **Calendar confirmation.** On 2026-11-28 (UTC) a read-only preflight saved the CFBD
   2026 calendar to ignored
   `data/processed/pm17-week14-schedule/preflight/cfbd-calendar-2026.json`
   (SHA-256 `94f31795379709068f63b4e3740eea11d2f13c4d5f6b8223b9764bdd3146e00a`).
@@ -435,7 +435,7 @@ kill switch (weekly worker concurrency 0, above) is separate and unchanged.
 
    The ZIP is stored (not deflated) with fixed metadata, so its SHA-256 depends
    only on the three source files. Record that hash in the review.
-2. **Calendar.** Done on 2026-11-28 (see **Calendar confirmation** above): the
+2. **Calendar.** Done on 2026-11-28 (UTC) (see **Calendar confirmation** above): the
    Week 15 end moved to 2026-12-12T08:00Z to match CFBD. If a later read-only
    check shows different windows, stop and change the table under review.
 3. **Model.** Read the deployed worker's `APPROVED_MODEL_REFERENCE` and confirm
@@ -510,3 +510,35 @@ separate authorization.
 Official references: [Free-plan serverless coverage](https://aws.amazon.com/free/serverless/),
 [Standard execution identity](https://docs.aws.amazon.com/step-functions/latest/apireference/API_StartExecution.html),
 [Scheduler universal targets](https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-targets-universal.html).
+
+### First scheduled run (Week 14)
+
+The proof schedule fired on November 30, 2026, and a read-only check afterward
+passed every item. Evidence is in ignored
+`data/processed/pm17-week14-schedule/run-check/`; account IDs, the bucket and the
+S3 prefix are redacted there as `<account>`, `<bucket>` and `<prefix>`.
+
+| Item | Value |
+| --- | --- |
+| Execution | `fbs-sched-2026-w14`, **SUCCEEDED** |
+| Started / stopped (UTC) | Nov 30 17:00:10 / 17:01:35 |
+| Started by | the planner role `fbs-weekly-planner-execution` (one CloudTrail `StartExecution` event, 17:00:10Z) |
+| Planner log | one JSON line, attempt 1, outcome `started`, 0 error lines, alarm `OK` |
+| `request_sha256` | `0bc0bae45d6f5b4ce279ef5c7f1e226af1ae9c1ba2ed2426df33bbc6e1e58add` (equals the execution input SHA-256) |
+| CFBD capture (UTC) | 17:00:35 |
+| Predictions stored (UTC) | 17:01:16 |
+| Run cutoff (UTC) | 17:45 |
+| Games | 10 captured, 9 scored, 1 excluded |
+| Excluded | 401874049 North Dakota State at New Mexico, `missing_away_history` |
+| Summary | withheld; 69/69 artifact hashes matched |
+
+The model reference equals the worker's approved reference. The planner and
+worker code hashes are unchanged, and the `fbs-weekly-pipeline` schedule is still
+DISABLED. The earliest scored kickoff is 2026-12-04T23:00Z, after the cutoff.
+
+`checks.json` SHA-256:
+`c49a20e855814c233443d75327c4205cb656ba2ecc6b80dcd246e1d4239e77fa`.
+
+**Next firing.** The Tuesday schedule fires once, on December 8 at 07:00 Eastern
+(12:00Z). It plans Week 15 as `fbs-sched-2026-w15` with cutoff 12:45Z; check it
+with verification step 8.

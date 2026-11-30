@@ -151,6 +151,7 @@ who created a file.
 - [Architecture](docs/architecture.md) and [major-function guide](docs/major-functions.md)
 - [Data dictionary](docs/data-dictionary.md) and [leakage policy](docs/data-leakage-policy.md)
 - [Model card](docs/model-card.md) and [storage guidance](data/README.md)
+- [Week 13 results](docs/week13-results.md)
 - `src/`: ingestion, features, models, evaluation and orchestration; private cloud monitoring lives in `src/pipeline/`
 - `tests/`: offline verification; `notebooks/`: the real demonstration
 
