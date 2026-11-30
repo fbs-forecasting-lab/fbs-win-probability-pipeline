@@ -544,3 +544,59 @@ DISABLED. The earliest scored kickoff is 2026-12-04T23:00Z, after the cutoff.
 **Next firing.** The Tuesday schedule fires once, on December 8 at 07:00 Eastern
 (12:00Z). It plans Week 15 as `fbs-sched-2026-w15` with cutoff 12:45Z; check it
 with verification step 8.
+
+## Demo notebook
+
+[`notebooks/demo/weekly_cloud_demo.ipynb`](../notebooks/demo/weekly_cloud_demo.ipynb)
+(code in `src/pipeline/demo_run.py`) starts **one** labeled demo execution of the
+deployed `fbs-weekly-pipeline` workflow, watches it, and shows the forecasts it
+stored.
+
+- **Start.** It reads the pinned history and model from the deployed planner's
+  configuration (read-only), builds the Week 14 request the planner would build
+  (cutoff = the start minute + 45 minutes), checks it against the weekly
+  contract, and sends one `StartExecution` named
+  `fbs-demo-2026-w14-<yyyymmdd>t<hhmm>z`. It refuses a name that already exists
+  and never retries the start.
+- **Watch.** It reads the execution history and prints one line per stage
+  (Capture → Prepare → Score → Store) until the run ends.
+- **Show.** It reads the stored predictions and exclusions from S3, after checking
+  every file's SHA-256 against the run summary, and shows a table and a chart.
+- **Cloud only.** Capture, preparation, scoring and storage all run in AWS. The
+  notebook only starts, watches and reads; it does no local training or scoring.
+- **Dry run by default.** The committed setting is `RUN_LIVE = False`, which makes
+  no AWS connection. Set it to `True` only for a recorded run, then set it back
+  and clear outputs before committing. Displayed text is redacted (ARNs, account
+  IDs, keys, bucket and prefix).
+- **Separate from scheduled forecasts.** Demo runs use their own `fbs-demo-…` run
+  and capture tokens, so they make their own CFBD capture and write their own run
+  folders. They never change a `fbs-sched-…` run or any schedule. Like every weekly
+  run, they end withheld and are not approved forecasts.
+
+### Demo runs on November 30, 2026
+
+A read-only check at 22:07Z recorded both demo executions from that day. The
+redacted evidence is in ignored `data/processed/demo-w14-run-check/`.
+
+| Execution | Status | Started / stopped (UTC) | Cutoff (UTC) | Games captured / scored / excluded |
+| --- | --- | --- | --- | --- |
+| `fbs-demo-2026-w14-20261130t1945z` | **SUCCEEDED** | 19:45:48 / 19:46:59 | 20:30 | 10 / 9 / 1 |
+| `fbs-demo-2026-w14-20261130t1950z` | **SUCCEEDED** | 19:50:07 / 19:51:07 | 20:35 | 10 / 9 / 1 |
+
+Both summaries are withheld, with 69/69 artifact hashes matched. Both runs scored
+the same nine games as `fbs-sched-2026-w14`, with the same probabilities. Each
+excluded North Dakota State at New Mexico (`missing_away_history`).
+
+**`fbs-demo-2026-w14-20261130t1950z` is the run shown in the final presentation
+video.**
+
+Neither demo run affected the scheduled run or the schedules:
+
+- `fbs-sched-2026-w14` is unchanged: same status, start and stop times, input,
+  output (compared after redacting the prefix, as the saved copy is), and summary
+  SHA-256 and last-modified time.
+- The proof, backup and Tuesday schedules match their post-deploy readback field
+  for field. The backup is still **DISABLED**. The Tuesday schedule is still
+  **ENABLED**, with the same cron expression, time zone and date bounds.
+- The `fbs-weekly-pipeline` schedule is still **DISABLED**.
+- No other execution had started on November 30 by the time of the check.

@@ -152,6 +152,7 @@ who created a file.
 - [Data dictionary](docs/data-dictionary.md) and [leakage policy](docs/data-leakage-policy.md)
 - [Model card](docs/model-card.md) and [storage guidance](data/README.md)
 - [Week 13 results](docs/week13-results.md)
+- [Weekly cloud demo notebook](notebooks/demo/weekly_cloud_demo.ipynb): starts and watches one live Week 14 run in AWS (see the [runbook](docs/weekly-cloud-runbook.md#demo-notebook))
 - `src/`: ingestion, features, models, evaluation and orchestration; private cloud monitoring lives in `src/pipeline/`
 - `tests/`: offline verification; `notebooks/`: the real demonstration
 
