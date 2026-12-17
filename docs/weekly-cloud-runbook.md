@@ -661,3 +661,76 @@ preparation stage with a cutoff of 2026-12-18T01:00Z (Thursday 8:00 PM ET). Resu
 - 46 postseason games captured, 40 FBS vs FBS, and 37 FBS games after the cutoff.
 - 36 eligible to score (31 at neutral sites).
 - 1 excluded: Ohio at North Dakota State (`missing_home_history`).
+
+### First postseason run (2026-12-17)
+
+The ingestion, weekly-worker and planner stacks were updated from c520ec7 on
+December 17, 2026, and the one-time schedule fired that afternoon. Redacted
+evidence (`<bucket>`, `<prefix>`, `<account>`) is in ignored
+`data/processed/postseason-first-run/`.
+
+**Before deployment.** The read-only bridge check printed `BRIDGE OK f2f5554015ec`
+under Python 3.14.10. The same check from 27dd6c3 failed with "not a completed
+result from the trusted training implementation". Run the check with Python
+3.14.10: the training claim records the interpreter version, so the local 3.14.2
+`.venv` fails it with "Training origin claim differs".
+
+**Deployment.** Each stack update changed only its code key, plus the planner's
+postseason parameters and two new schedules. Every other parameter kept its
+previous value. Role policies, the workflow definition and the old schedules
+read back unchanged.
+
+| Function | ZIP SHA-256 | Deployed code hash matches |
+| --- | --- | --- |
+| `fbs-cloud-ingestion` | `1c7a7f3e1dc0f1d457c5c0d464e0158b389fa055e7bc39a58505efb5c8241797` | yes |
+| `fbs-weekly-pipeline` | `e23f56d551739216884ad24dad1fa01c767c4ea121b50ed347e4087a03b3fc6d` | yes |
+| `fbs-weekly-planner` | `1f712589f90b6b6d5b38aec1aefd3b618cf889d2f611605e17fba06c2bd722a7` | yes |
+
+The weekly worker's `APPROVED_MODEL_REFERENCE` and `APPROVED_TRAINING_REFERENCE`
+are unchanged.
+
+**Run record.**
+
+| Item | Value |
+| --- | --- |
+| Execution | `fbs-sched-2026-p01-20261217`, **SUCCEEDED** |
+| Scheduled / started / stopped (UTC) | 21:30:00 / 21:30:46 / 21:31:58 (16:30 ET firing) |
+| Planner log | one line, attempt 1, outcome `started`; alarm `OK` |
+| `request_sha256` | `67a9149d6a4ea1da951aa40451a219459fd01c11c8b78d2a00c032c8cfa4d4df` |
+| Forecast cutoff (UTC) | 2026-12-17T22:15Z |
+| CFBD capture (UTC) | 21:30:57, `seasonType=postseason`, `classification=fbs` |
+| Games | 40 captured (all FBS vs FBS), 37 after the cutoff, 36 scored |
+| Excluded | 401923399 Ohio at North Dakota State, `missing_home_history` |
+| Completed before the cutoff | Kennesaw State at Tulsa, Buffalo at North Texas, South Alabama at Fresno State (`prediction_target_completed`) |
+| Summary | withheld; 69/69 artifact hashes matched |
+| Model | `13af20a7…`, equal to the worker's approved reference |
+| Worker runtime | `python:3.14.mainline.v118` (INIT_START) |
+
+The capture asks CFBD for FBS games only, as regular-season captures do. The
+offline check's figure of 46 came from an unfiltered audit response, which also
+held 6 non-FBS games. The 40 captured game IDs equal that response's 40
+FBS-vs-FBS games.
+
+**Weekly worker runtime pin.** The training claim stores the Python version
+(3.14.10), and the worker runs `UpdateRuntimeOn: FunctionUpdate`, so a code update
+could move it to a newer runtime and fail the model check. Before the worker
+update, its runtime management was set to **Manual**, pinned to the December 8
+runtime version `python:3.14.mainline.v118`
+(`arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d`).
+The pin survived the stack update. The planner and ingestion functions started
+on `v120` that day, so a newer runtime exists.
+
+- The pin was made **outside CloudFormation** (`PutRuntimeManagementConfig`).
+  `infra/cloud-weekly.yaml` still says `FunctionUpdate`.
+- Any future update of the `fbs-weekly-pipeline` stack must carry the pin. Read
+  the runtime management config before and after the update; it must stay Manual
+  on `v118`.
+- Follow-up: put the pin into the template.
+
+**Schedule state after the run.**
+
+| Schedule | State |
+| --- | --- |
+| `fbs-weekly-planner-postseason-first` | ENABLED (at 2026-12-17T16:30:00 ET; has fired) |
+| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 |
+| `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
