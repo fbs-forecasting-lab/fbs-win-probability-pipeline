@@ -41,5 +41,5 @@ class StakeholderPackagingTests(unittest.TestCase):
         finally:f.doCleanups()
     def test_packager_source_scope_and_no_delivery_or_schedules(self):
         spec=importlib.util.spec_from_file_location('stakeholder_package',ROOT/'bin/package_cloud_stakeholder.py');p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
-        p.validate_template();self.assertEqual(len(p.SOURCE_FILES),37)
+        p.validate_template();self.assertEqual(len(p.SOURCE_FILES),39)
         self.assertTrue(all(not n.startswith(('data/','tests/')) for n in p.SOURCE_FILES))

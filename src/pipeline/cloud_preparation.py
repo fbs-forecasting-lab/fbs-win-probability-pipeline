@@ -60,8 +60,9 @@ def verify_origin(store, reference, source, raw, manifest):
     capture = json.loads(capture_bytes)
     request = capture["request"]
     params = source["request_parameters"]
+    # The snapshot loader accepts postseason only for the scoring season; history stays regular.
     expected_request = {"schema_version": 1, "season": params["year"], "week": params.get("week"),
-                        "endpoint": "cfbd/games", "season_type": "regular", "classification": "fbs"}
+                        "endpoint": "cfbd/games", "season_type": params["seasonType"], "classification": "fbs"}
     raw_base = f"{store.prefix}/raw/cfbd/games/season={params['year']}"
     expected = {"raw_key": f"{raw_base}/{source['raw_file']}",
                 "manifest_key": f"{raw_base}/{reference['manifest_name']}",

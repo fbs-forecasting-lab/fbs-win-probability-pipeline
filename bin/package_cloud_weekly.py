@@ -12,7 +12,7 @@ spec = importlib.util.spec_from_file_location('model_packaging', ROOT/'bin/packa
 packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
 SOURCE_FILES = (*packaging.SOURCE_FILES, 'src/pipeline/cloud_preparation.py', 'src/pipeline/preparation_contract.py',
-                'src/pipeline/prior_season_features.sql', 'src/pipeline/preparation_identity_v1.json',
+                'src/pipeline/prior_season_features.sql', 'src/pipeline/preparation_identity_v2.json',
                 'src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py')
 
 

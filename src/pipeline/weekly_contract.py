@@ -15,11 +15,20 @@ def instant(value):
     return datetime.fromisoformat(games._utc_timestamp(value).replace('Z', '+00:00'))
 
 
+def season_type(request):
+    """A request without season_type is a regular-season request."""
+    return request.get('season_type', 'regular')
+
+
 def validate(event):
     fields = {'schema_version', 'season', 'week', 'forecast_cutoff', 'run_token',
               'history_sources', 'model_reference', 'scoring_source', 'previous_run', 'allow_retrospective_demo'}
-    if not isinstance(event, dict) or set(event) != fields:
+    if not isinstance(event, dict) or set(event) - {'season_type'} != fields:
         raise ContractError('Select the explicit weekly contract fields; no latest references.')
+    if 'season_type' in event and event['season_type'] not in ('regular', 'postseason'):
+        raise ContractError('season_type must be regular or postseason; omit it for regular.')
+    # Explicit "regular" and an omitted season_type are one identity; only postseason is recorded.
+    event = {k: v for k, v in event.items() if k != 'season_type' or v == 'postseason'}
     if type(event['schema_version']) is not int or event['schema_version'] != 1 or event['allow_retrospective_demo'] is not True:
         raise ContractError('Weekly version 1 and retrospective-demo permission are required.')
     if type(event['season']) is not int or event['season'] != 2026:
@@ -44,7 +53,7 @@ def validate(event):
             raise ContractError('Reused scoring capture must belong to the requested season.')
     elif scoring.get('mode') == 'capture' and set(scoring) == {'mode', 'capture_token'}:
         from src.pipeline.run_contract import validate as capture_validate
-        capture_validate({'schema_version': 1, 'season': 2026, 'week': event['week'], 'idempotency_token': scoring['capture_token']})
+        capture_validate(capture_event(event, scoring['capture_token']))
     else:
         raise ContractError('Capture requires a stable token; reuse requires an exact cloud source.')
     if not isinstance(event['history_sources'], list) or len(event['history_sources']) != 5:
@@ -59,11 +68,21 @@ def validate(event):
     return dict(event, forecast_cutoff=cutoff, history_sources=selection['sources'][:5])
 
 
+def capture_event(request, token):
+    """The capture request for this weekly request; regular events carry no season_type, as before."""
+    event = {'schema_version': 1, 'season': request['season'], 'week': request['week'], 'idempotency_token': token}
+    if season_type(request) == 'postseason':
+        event['season_type'] = 'postseason'
+    return event
+
+
 def implementation_hash():
     root = Path(__file__).resolve().parents[2]
     names = ('src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py',
              'src/pipeline/cloud_ingestion.py', 'src/pipeline/cloud_preparation.py',
-             'src/pipeline/preparation_contract.py', 'src/ingestion/cfbd.py')
+             'src/pipeline/preparation_contract.py', 'src/ingestion/cfbd.py',
+             'src/pipeline/model_bridge.py', 'src/pipeline/model_identity_bridge_v1.json',
+             'src/pipeline/preparation_identity_v2.json')
     return digest(encode({'model_implementation': model_contract.implementation_hash(),
         'source_sha256': {n: digest((root/n).read_bytes()) for n in names}}))
 

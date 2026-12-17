@@ -53,15 +53,29 @@ def validate(event, mode):
     return result
 
 
-def implementation_hash():
+def source_hashes():
     root = Path(__file__).resolve().parents[2]
     names = ('src/pipeline/model_contract.py', 'src/pipeline/cloud_modeling.py',
              'src/models/baseline.py', 'src/models/predict.py', 'src/evaluation/metrics.py',
              'src/features/dataset.py', 'src/features/games.py', 'src/ingestion/s3_storage.py',
              'src/ingestion/storage.py', 'src/pipeline/run_contract.py')
-    return digest(encode({name: digest((root / name).read_bytes()) for name in names}))
+    return {name: digest((root / name).read_bytes()) for name in names}
 
 
-def identities(request):
-    release = implementation_hash()
+def implementation_hash():
+    return digest(encode(source_hashes()))
+
+
+def identities(request, reference=None):
+    """Return (training token hash, model ID, release) for a training request.
+
+    Training passes no reference and always uses the current source hashes. Verifying a saved
+    model passes the model reference, and only then may the reviewed bridge in model_bridge
+    supply the original training release; otherwise verification refuses as before.
+    """
+    sources = source_hashes()
+    release = digest(encode(sources))
+    if reference is not None:
+        from src.pipeline import model_bridge
+        release = model_bridge.legacy_release(request, reference, sources) or release
     return digest(request['training_token'].encode()), digest(encode({'request': request, 'implementation_sha256': release})), release

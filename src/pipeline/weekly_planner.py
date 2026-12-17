@@ -1,9 +1,11 @@
 """Turn one EventBridge Scheduler firing into one pinned weekly StartExecution.
 
-The planner never looks up a "latest" week, source or model. A firing selects a
-week only from the fixed UTC table below; every other request field is pinned at
-deployment. All input is validated before any AWS client exists, and each
-invocation attempts at most one StartExecution. Every refusal raises, so the
+The planner never looks up a "latest" week, source or model. A regular firing
+selects a week only from the fixed UTC table below; a postseason firing (input
+season_type "postseason") selects postseason week 1 inside the fixed postseason
+window. Every other request field is pinned at deployment. All input is
+validated before any AWS client exists, and each invocation attempts at most
+one StartExecution. Every refusal raises, so the
 asynchronous invocation fails visibly and nothing chooses a new identity.
 
 Only the standard library and boto3/botocore are used, so the package stays three
@@ -32,6 +34,15 @@ WEEKS = {
     15: ('2026-12-07T08:00:00Z', '2026-12-12T08:00:00Z'),
 }
 WINDOWS = {week: tuple(datetime.fromisoformat(edge) for edge in span) for week, span in WEEKS.items()}
+# Postseason (bowls and the College Football Playoff), half-open [start, end) in UTC. CFBD files every
+# postseason game under week 1. It starts where Week 15 ends (Saturday 2026-12-12 03:00 New York) and
+# ends Tuesday 2027-01-26 03:00 New York, after the last scheduled Monday run on January 25.
+# The whole window is EST (UTC-5) with no DST change, so the fixed offset below gives the New York
+# calendar date used in postseason run tokens without a time zone database.
+POSTSEASON = ('2026-12-12T08:00:00Z', '2027-01-26T08:00:00Z')
+POSTSEASON_WINDOW = tuple(datetime.fromisoformat(edge) for edge in POSTSEASON)
+POSTSEASON_WEEK = 1
+NEW_YORK_STANDARD = timezone(timedelta(hours=-5))
 CUTOFF_DELAY = timedelta(seconds=2700)
 MAX_LATE = timedelta(seconds=300)
 MAX_EARLY = timedelta(seconds=60)
@@ -44,6 +55,7 @@ SOURCE_FIELDS = frozenset({'season', 'manifest_name', 'raw_sha256', 'manifest_sh
                            'capture_token_sha256', 'capture_receipt_sha256'})
 MODEL_FIELDS = frozenset({'model_id', 'training_token_sha256', 'training_receipt_sha256'})
 HISTORY_SEASONS = (2021, 2022, 2023, 2024, 2025)
+SEASON_TYPES = ('postseason',)  # Omit season_type for a regular-season firing.
 LOG_FIELDS = ('outcome', 'scheduled_time', 'schedule_arn', 'scheduler_execution_id', 'attempt', 'label', 'week',
               'run_token', 'forecast_cutoff', 'request_sha256', 'execution_arn', 'refusal_reason')
 
@@ -100,6 +112,14 @@ def week_for(moment):
     raise PlannerError('scheduled_time is outside the fixed Week 14/15 windows; no other week is planned.')
 
 
+def postseason_date(moment):
+    """Return the New York calendar date (YYYYMMDD) of a firing inside the fixed postseason window."""
+    start, end = POSTSEASON_WINDOW
+    if not start <= moment < end:
+        raise PlannerError('scheduled_time is outside the fixed 2026 postseason window; no other week is planned.')
+    return moment.astimezone(NEW_YORK_STANDARD).strftime('%Y%m%d')
+
+
 def check_timing(scheduled, now):
     if not isinstance(now, datetime) or now.utcoffset() is None:
         raise PlannerError('Planner clock must be timezone-aware.')
@@ -109,9 +129,16 @@ def check_timing(scheduled, now):
         raise PlannerError('Invocation is more than 60 s before its scheduled time; early starts are refused.')
 
 
-def tokens(week, label=None):
-    """Return the deterministic (run token, capture token) pair for one week and optional label."""
-    run = f'fbs-sched-{SEASON}-w{week:02d}' + (f'-{label}' if label is not None else '')
+def tokens(week, label=None, date=None):
+    """Return the deterministic (run token, capture token) pair for one week and optional label.
+
+    A postseason run passes its New York calendar date and gets fbs-sched-2026-p01-YYYYMMDD: one run
+    per date, never equal to a regular fbs-sched-2026-wNN token.
+    """
+    stem = f'fbs-sched-{SEASON}-w{week:02d}' if date is None else f'fbs-sched-{SEASON}-p{week:02d}-{date}'
+    if date is not None and not re.fullmatch(r'20[0-9]{6}', date):
+        raise PlannerError('Derived tokens violate the weekly token contract.')
+    run = stem + (f'-{label}' if label is not None else '')
     capture = run + '-capture'
     if (run == capture or len(run) > MAX_EXECUTION_NAME
             or not all(re.fullmatch(TOKEN, token) for token in (run, capture))):
@@ -124,8 +151,9 @@ def read_event(event, record):
     if not isinstance(event, dict):
         raise PlannerError('Scheduler input must be a JSON object.')
     keys = set(event)
-    if not EVENT_FIELDS <= keys or keys - EVENT_FIELDS - {'label'}:
-        raise PlannerError('Expected only scheduled_time, schedule_arn, execution_id, attempt and optional label.')
+    if not EVENT_FIELDS <= keys or keys - EVENT_FIELDS - {'label', 'season_type'}:
+        raise PlannerError('Expected only scheduled_time, schedule_arn, execution_id, attempt, optional label '
+                           'and optional season_type.')
     scheduled = parse_scheduled_time(event['scheduled_time'])
     record['scheduled_time'] = event['scheduled_time']
     arn = event['schedule_arn']
@@ -146,7 +174,9 @@ def read_event(event, record):
     if 'label' in event and (not isinstance(label, str) or not re.fullmatch(LABEL, label)):
         raise PlannerError('label must be 1-8 lowercase letters or digits; omit it for no suffix.')
     record['label'] = label
-    return scheduled, label
+    if 'season_type' in event and event['season_type'] not in SEASON_TYPES:
+        raise PlannerError('season_type must be postseason; omit it for a regular-season week.')
+    return scheduled, label, event.get('season_type', 'regular')
 
 
 def _unique_keys(pairs):
@@ -218,12 +248,18 @@ def read_state_machine(arn):
 
 def plan(event, environ, now, record):
     """Validate everything and return (state machine ARN, execution name, input string); no AWS calls."""
-    scheduled, label = read_event(event, record)
-    week = week_for(scheduled)
-    run, capture = tokens(week, label)
+    scheduled, label, season_type = read_event(event, record)
+    if season_type == 'postseason':
+        week, date = POSTSEASON_WEEK, postseason_date(scheduled)
+        run, capture = tokens(week, label, date)
+        end = POSTSEASON_WINDOW[1]
+    else:
+        week = week_for(scheduled)
+        run, capture = tokens(week, label)
+        end = WINDOWS[week][1]
     cutoff = scheduled + CUTOFF_DELAY
     record.update(week=week, run_token=run, forecast_cutoff=utc_text(cutoff))
-    if cutoff >= WINDOWS[week][1]:
+    if cutoff >= end:
         raise PlannerError('Forecast cutoff would fall after the scheduled week ends.')
     check_timing(scheduled, now)
     pinned = read_pinned(environ.get('PINNED_REQUEST'))
@@ -233,6 +269,8 @@ def plan(event, environ, now, record):
                'model_reference': pinned['model_reference'],
                'scoring_source': {'mode': 'capture', 'capture_token': capture},
                'previous_run': None, 'allow_retrospective_demo': True}
+    if season_type == 'postseason':
+        request['season_type'] = 'postseason'
     body = encode(request)
     record['request_sha256'] = digest(body)
     return machine, run, body.decode()

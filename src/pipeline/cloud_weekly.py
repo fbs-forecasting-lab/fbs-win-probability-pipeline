@@ -60,7 +60,7 @@ def scoring_reference(request, store, base, invoke_capture):
     capture_base = store.prefix+'/cloud-ingestion/runs/'+token_hash
     receipt = store._get(capture_base+'/complete.json', optional=True)
     if receipt is None:
-        event = {'schema_version': 1, 'season': request['season'], 'week': request['week'], 'idempotency_token': token}
+        event = contract.capture_event(request, token)
         intent = encode({'event': event})
         owned = create_once(store, base+'/capture-intent.json', intent)
         if store._get(base+'/capture-intent.json') != intent:
@@ -88,9 +88,13 @@ def prepare_week(request, reference, store, directory):
         if any(source[k] != ref[k] for k in ('raw_sha256', 'manifest_sha256')):
             raise ContractError('Weekly source hash mismatch.')
         params = source['request_parameters']
-        if year < 2026 and 'week' in params: raise ContractError('Weekly history must be full-season captures.')
+        if year < 2026 and ('week' in params or params['seasonType'] != 'regular'):
+            raise ContractError('Weekly history must be full regular-season captures.')
         if year == 2026 and params.get('week') != request['week']:
             raise ContractError('Selected scoring capture does not match the explicitly requested week.')
+        if year == 2026 and params['seasonType'] != contract.season_type(request):
+            # Postseason week 1 and regular week 1 are different captures and never match.
+            raise ContractError('Selected scoring capture does not match the requested season type.')
         origins[str(year)] = verify_origin(store, ref, source, (path.parent/source['raw_file']).read_bytes(), path.read_bytes())
         source_base = store.prefix+'/raw/cfbd/games/season='+str(year)
         source_hashes[source_base+'/'+source['raw_file']] = source['raw_sha256']
@@ -111,7 +115,8 @@ def prepare_week(request, reference, store, directory):
         raw = store._get(previous_base+'/complete.json')
         if digest(raw) != r['summary_sha256']: raise ContractError('Previous schedule summary hash mismatch.')
         previous = checked_stage(store, previous_base)
-        if previous['request']['season'] != request['season'] or previous['request']['week'] != request['week']:
+        if (previous['request']['season'] != request['season'] or previous['request']['week'] != request['week']
+                or contract.season_type(previous['request']) != contract.season_type(request)):
             raise ContractError('Previous schedule must refer to this same season/week.')
         source_hashes[previous_base+'/complete.json'] = r['summary_sha256']
         source_hashes.update(previous['artifact_sha256'])

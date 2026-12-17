@@ -25,20 +25,29 @@ RESOURCES = {
     'Week14ProofSchedule': 'AWS::Scheduler::Schedule',
     'Week14BackupSchedule': 'AWS::Scheduler::Schedule',
     'TuesdaySchedule': 'AWS::Scheduler::Schedule',
+    'PostseasonFirstSchedule': 'AWS::Scheduler::Schedule',
+    'PostseasonRecurringSchedule': 'AWS::Scheduler::Schedule',
     'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
 }
 CONTEXT_INPUT = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_arn': '<aws.scheduler.schedule-arn>',
                  'execution_id': '<aws.scheduler.execution-id>', 'attempt': '<aws.scheduler.attempt-number>'}
-# resource: (name, expression, state, label, start, end)
+# resource: (name, expression, state, label, start, end, season_type)
+# Postseason schedules take their first-run time and both states from stack parameters (default DISABLED).
 # EventBridge Scheduler accepts StartDate/EndDate only as yyyy-MM-ddTHH:mm:ss.SSSZ (milliseconds required);
 # the first create rolled back on 2026-11-28 UTC because the bounds lacked them.
 SCHEDULER_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
 SCHEDULES = {
-    'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED', None, None, None),
-    'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED', 'r2', None, None),
+    'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED', None, None, None, None),
+    'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED', 'r2', None, None, None),
     'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED', None,
-                        '2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z'),
+                        '2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z', None),
+    'PostseasonFirstSchedule': ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
+                                {'Ref': 'PostseasonFirstRunState'}, None, None, None, 'postseason'),
+    'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(0 9 ? * MON,THU *)',
+                                    {'Ref': 'PostseasonRecurringState'}, None,
+                                    '2026-12-21T05:00:00.000Z', '2027-01-26T05:00:00.000Z', 'postseason'),
 }
+POSTSEASON_PARAMETERS = {'PostseasonFirstRunState', 'PostseasonRecurringState'}
 ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents'},
                 'ScheduleRole': {'lambda:InvokeFunction'}}
 
@@ -58,7 +67,12 @@ def validate_template():
     """Local structure and policy invariants; not CloudFormation service validation."""
     template = json.loads((ROOT/TEMPLATE).read_text())
     resources = template['Resources']
-    check({n: r['Type'] for n, r in resources.items()} == RESOURCES, 'Planner stack must have exactly nine resources.')
+    check({n: r['Type'] for n, r in resources.items()} == RESOURCES, 'Planner stack must have exactly eleven resources.')
+    parameters = template['Parameters']
+    for name in POSTSEASON_PARAMETERS:
+        check(parameters[name].get('Default') == 'DISABLED' and parameters[name].get('AllowedValues') == ['DISABLED', 'ENABLED'],
+              f'{name} must default to DISABLED.')
+    check('Default' not in parameters['PostseasonFirstRunTime'], 'The first postseason run time must be chosen explicitly.')
     fn = resources['Planner']['Properties']
     check(fn['Runtime'] == 'python3.14' and fn['Architectures'] == ['x86_64'], 'Planner runtime changed.')
     check(fn['Handler'] == 'src.pipeline.weekly_planner.handler', 'Planner handler changed.')
@@ -68,7 +82,7 @@ def validate_template():
     invoke = resources['PlannerAsync']['Properties']
     check(invoke['MaximumRetryAttempts'] == 0 and invoke['MaximumEventAgeInSeconds'] == 300,
           'Planner async invocation must not retry.')
-    for resource, (name, expression, state, label, start, end) in SCHEDULES.items():
+    for resource, (name, expression, state, label, start, end, season_type) in SCHEDULES.items():
         props = resources[resource]['Properties']
         check(props['Name'] == name and props['ScheduleExpression'] == expression and props['State'] == state,
               f'{resource} identity, expression or state changed.')
@@ -82,8 +96,9 @@ def validate_template():
         check(target['Arn'] == {'Fn::GetAtt': ['Planner', 'Arn']}, f'{resource} must invoke only the planner.')
         check(target['RetryPolicy'] == {'MaximumRetryAttempts': 2, 'MaximumEventAgeInSeconds': 300},
               f'{resource} retry policy changed.')
-        check(json.loads(target['Input']) == dict(CONTEXT_INPUT, **({'label': label} if label else {})),
-              f'{resource} input must carry only scheduler context attributes and its label.')
+        check(json.loads(target['Input']) == dict(CONTEXT_INPUT, **({'label': label} if label else {}),
+                                                  **({'season_type': season_type} if season_type else {})),
+              f'{resource} input must carry only scheduler context attributes, its label and season type.')
     alarm = resources['PlannerErrorsAlarm']['Properties']
     check(alarm['ActionsEnabled'] is False and not alarm['AlarmActions'] and not alarm['OKActions']
           and not alarm['InsufficientDataActions'], 'Planner alarm must have actions disabled.')

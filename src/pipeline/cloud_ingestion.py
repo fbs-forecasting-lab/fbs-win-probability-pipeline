@@ -78,7 +78,7 @@ def unpack_capture(content, request, directory):
     (directory / f"{sid}.json").write_bytes(raw)
     path.write_bytes(manifest_bytes)
     source = load_snapshot(path).source
-    params = {"year": request["season"], "seasonType": "regular", "classification": "fbs"}
+    params = {"year": request["season"], "seasonType": request["season_type"], "classification": "fbs"}
     if request["week"] is not None:
         params["week"] = request["week"]
     if source["request_parameters"] != params:
@@ -143,7 +143,9 @@ def capture_run(event, store, get_secret, *, fetch=fetch_games, clock=now):
                 raise ContractError("SecretString must contain only the API key.")
             stage = "cfbd_fetch"
             LOGGER.info("cfbd_fetch_start token_sha256=%s request_sha256=%s", token_hash, request_hash)
-            response = fetch(request["season"], request["week"], api_key=key, max_attempts=1)
+            # Regular captures call fetch exactly as before; only postseason adds its season type.
+            extra = {} if request["season_type"] == "regular" else {"season_type": request["season_type"]}
+            response = fetch(request["season"], request["week"], api_key=key, max_attempts=1, **extra)
             key = None
             if len(response.raw_response) > MAX_CAPTURE_BYTES:
                 raise ContractError("Response exceeds the capture size limit.")

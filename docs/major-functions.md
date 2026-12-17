@@ -270,7 +270,7 @@ timing, replay and publication limits.
 | `cloud_benchmark.benchmark(request, store)` | Pinned weekly/model/market/outcome references → private comparison artifacts | Reuses monitor source/model verification and later-outcome checks; `HeadObject` supplies recorded prediction observation time; never fits/reloads/scores the model |
 | `cloud_explanation.handler` / `cloud_benchmark.handler` | Private Lambda event and reviewed environment → safe result | Rejects unapproved model/configuration and missing market-secret configuration; no public endpoint, predecessor invocation or approval action |
 | `InsightsStore`, `claim`, `external_once`, `replay` | Scoped S3 client, request identity and callback → immutable attempt/checkpoint/completion | Four public-access blocks, exact-key max-one probes, conditional writes; code/request conflict and access denial fail; ambiguous attempt cannot refetch; completed replay verifies hashes |
-| `bin/package_cloud_stakeholder.py` | New ignored output and pinned dependency directory → reviewed ZIP | Reuses predecessor packager, allowlists 37 project files, validates eight-resource template and refuses overwrite |
+| `bin/package_cloud_stakeholder.py` | New ignored output and pinned dependency directory → reviewed ZIP | Reuses predecessor packager, allowlists 39 project files, validates eight-resource template and refuses overwrite |
 
 ## Managed-training candidate and native trust bridge
 

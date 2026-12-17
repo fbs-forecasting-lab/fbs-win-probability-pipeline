@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "PM-17 scheduler-driven weekly planner: fixed Week 14/15 table, pinned request, one StartExecution per firing; no data, model, secret or query access.",
+  "Description": "PM-17 scheduler-driven weekly planner: fixed Week 14/15 table and fixed 2026 postseason window, pinned request, one StartExecution per firing; no data, model, secret or query access.",
   "Parameters": {
     "CodeBucket": {
       "Type": "String"
@@ -16,6 +16,29 @@
     "StateMachineArn": {
       "Type": "String",
       "AllowedPattern": "arn:aws[a-z-]*:states:[a-z0-9-]+:[0-9]{12}:stateMachine:fbs-weekly-pipeline"
+    },
+    "PostseasonFirstRunTime": {
+      "Type": "String",
+      "Description": "New York local time of the one-time first postseason firing, yyyy-mm-ddThh:mm:ss, inside 2026-12-12 03:00 to 2027-01-26 02:15.",
+      "AllowedPattern": "20(26-12|27-01)-[0-3][0-9]T([01][0-9]|2[0-3]):[0-5][0-9]:00"
+    },
+    "PostseasonFirstRunState": {
+      "Type": "String",
+      "Description": "State of the one-time first postseason schedule.",
+      "AllowedValues": [
+        "DISABLED",
+        "ENABLED"
+      ],
+      "Default": "DISABLED"
+    },
+    "PostseasonRecurringState": {
+      "Type": "String",
+      "Description": "State of the Monday/Thursday postseason schedule.",
+      "AllowedValues": [
+        "DISABLED",
+        "ENABLED"
+      ],
+      "Default": "DISABLED"
     }
   },
   "Resources": {
@@ -269,6 +292,78 @@
             ]
           },
           "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "PostseasonFirstSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "fbs-weekly-planner-postseason-first",
+        "Description": "One-time first postseason firing at a parameter time; scores postseason week 1 games after its cutoff.",
+        "State": {
+          "Ref": "PostseasonFirstRunState"
+        },
+        "ScheduleExpression": {
+          "Fn::Sub": "at(${PostseasonFirstRunTime})"
+        },
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Planner",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\",\"season_type\":\"postseason\"}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 300
+          }
+        }
+      }
+    },
+    "PostseasonRecurringSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "fbs-weekly-planner-postseason-monthu",
+        "Description": "Monday and Thursday 09:00 New York postseason firings, December 21, 2026 through January 25, 2027.",
+        "State": {
+          "Ref": "PostseasonRecurringState"
+        },
+        "ScheduleExpression": "cron(0 9 ? * MON,THU *)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "StartDate": "2026-12-21T05:00:00.000Z",
+        "EndDate": "2027-01-26T05:00:00.000Z",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Planner",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\",\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"execution_id\":\"<aws.scheduler.execution-id>\",\"attempt\":\"<aws.scheduler.attempt-number>\",\"season_type\":\"postseason\"}",
           "RetryPolicy": {
             "MaximumRetryAttempts": 2,
             "MaximumEventAgeInSeconds": 300

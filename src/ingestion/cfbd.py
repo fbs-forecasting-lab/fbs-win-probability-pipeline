@@ -70,8 +70,8 @@ def _retry_delay(retry_after: str | None, attempt: int) -> float:
 
 
 def fetch_games(season: int, week: int | None = None, *, api_key: str | None = None,
-                max_attempts: int = MAX_ATTEMPTS) -> GamesResponse:
-    """Request one regular-season FBS games snapshot from the College Football Data API.
+                max_attempts: int = MAX_ATTEMPTS, season_type: str = "regular") -> GamesResponse:
+    """Request one regular-season or postseason FBS games snapshot from the College Football Data API.
 
     Makes a real HTTPS request using the CFBD key from the environment or project ``.env``.
     Timeouts, connection errors, HTTP 429, and 5xx responses are retried a bounded number of times.
@@ -82,6 +82,7 @@ def fetch_games(season: int, week: int | None = None, *, api_key: str | None = N
         week: Optional nonnegative week; ``None`` requests the whole regular season.
         api_key: Explicit execution-role secret; None preserves the existing local key lookup.
         max_attempts: Bounded HTTP attempts; the cloud adapter uses one to avoid refetches.
+        season_type: ``"regular"`` (default) or ``"postseason"``, sent as CFBD ``seasonType``.
 
     Returns:
         GamesResponse with the original response bytes, request parameters, UTC retrieval time, and
@@ -97,8 +98,10 @@ def fetch_games(season: int, week: int | None = None, *, api_key: str | None = N
         raise CFBDError("Week must be a nonnegative integer when supplied.")
     if type(max_attempts) is not int or not 1 <= max_attempts <= MAX_ATTEMPTS:
         raise CFBDError("HTTP attempts must be between 1 and 3.")
+    if season_type not in ("regular", "postseason"):
+        raise CFBDError("Season type must be regular or postseason.")
     key = _api_key() if api_key is None else _validate_key(api_key)
-    parameters = {"year": season, "seasonType": "regular", "classification": "fbs"}
+    parameters = {"year": season, "seasonType": season_type, "classification": "fbs"}
     if week is not None:
         parameters["week"] = week
 

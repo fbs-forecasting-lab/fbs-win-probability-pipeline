@@ -600,3 +600,64 @@ Neither demo run affected the scheduled run or the schedules:
   **ENABLED**, with the same cron expression, time zone and date bounds.
 - The `fbs-weekly-pipeline` schedule is still **DISABLED**.
 - No other execution had started on November 30 by the time of the check.
+
+## Postseason (2026–27)
+
+Bowl and College Football Playoff games use the same weekly workflow, pinned model and
+inputs. Nothing here changes a regular-season request: a request with no `season_type`
+is regular season and validates and runs as before.
+
+### What changed
+
+- **Capture and query.** The capture contract, the CFBD query (`seasonType`) and the
+  snapshot checks accept `season_type: "postseason"`, but only for the 2026 scoring
+  season. History snapshots (2021–2025) must still be full regular seasons and are
+  refused otherwise.
+- **Weekly request.** A postseason request carries `"season_type": "postseason"`. CFBD
+  files every postseason game under week 1, so the worker refuses any scoring capture
+  whose season type differs from the request. Postseason week 1 can never match
+  regular week 1.
+- **Planner.** A firing whose input includes `"season_type": "postseason"` plans
+  postseason week 1 inside the fixed window 2026-12-12T08:00Z to 2027-01-26T08:00Z.
+  The cutoff rule is unchanged (start minute + 45 minutes), and so are the checks and
+  exclusion reasons. The model reference stays pinned to `13af20a7…`; nothing looks
+  up a "latest" model.
+- **Model identity bridge.** Model checks hash ten source files, and the edits above
+  touch some of them. `src/pipeline/model_bridge.py` and
+  `model_identity_bridge_v1.json` let scoring and monitoring keep verifying model
+  `13af20a7…` only. Each changed file is listed with its old and new SHA-256 and a
+  reason, and every other hashed file must match training byte for byte. Any other
+  model, any other difference, or a missing or edited record is refused as before.
+  `preparation_identity_v2.json` does the same for the preparation identity.
+
+### Run tokens
+
+`fbs-sched-2026-p01-YYYYMMDD`, where the date is the New York calendar date of the
+firing. The capture token adds `-capture`, and an optional label adds `-<label>`. There
+is one run per date. A second firing on the same date has a different cutoff, so Step
+Functions refuses it (`ExecutionAlreadyExists`). A Scheduler retry of the same firing
+is the same execution.
+
+### Schedules (planner stack; both default to DISABLED)
+
+| Schedule | Expression (America/New_York) | Fires |
+| --- | --- | --- |
+| `fbs-weekly-planner-postseason-first` | `at(<PostseasonFirstRunTime>)` | once, at the parameter time |
+| `fbs-weekly-planner-postseason-monthu` | `cron(0 9 ? * MON,THU *)`, 2026-12-21 to 2027-01-25 | 11 times, Mondays and Thursdays at 09:00 |
+
+### Repeated forecasts
+
+Each later run captures the postseason schedule again and re-forecasts every game still
+ahead of its cutoff with the same pinned model and the same pinned 2021–2025 inputs.
+Features use only 2025 team summaries, so a game's probability repeats from run to run
+unless its matchup or site changes. Evaluation will use each game's latest forecast
+stored before kickoff.
+
+### Offline check (2026-12-17)
+
+The saved audit response was run through the planner, an in-memory capture and the
+preparation stage with a cutoff of 2026-12-18T01:00Z (Thursday 8:00 PM ET). Results:
+
+- 46 postseason games captured, 40 FBS vs FBS, and 37 FBS games after the cutoff.
+- 36 eligible to score (31 at neutral sites).
+- 1 excluded: Ohio at North Dakota State (`missing_home_history`).

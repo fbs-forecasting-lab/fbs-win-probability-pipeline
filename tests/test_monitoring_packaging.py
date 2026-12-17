@@ -62,5 +62,5 @@ class MonitoringPackagingTests(unittest.TestCase):
             if resource['Type']=='AWS::CloudWatch::Alarm':
                 self.assertFalse(resource['Properties']['ActionsEnabled']);self.assertEqual(resource['Properties']['AlarmActions'],[])
         spec=importlib.util.spec_from_file_location('monitor_packaging',ROOT/'bin/package_cloud_monitoring.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        module.validate_template();self.assertEqual(len(module.SOURCE_FILES),30)
+        module.validate_template();self.assertEqual(len(module.SOURCE_FILES),32)
         self.assertFalse(any(n.startswith(('data/','tests/')) for n in module.SOURCE_FILES))

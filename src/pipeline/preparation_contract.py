@@ -9,8 +9,12 @@ from src.features import dataset, games
 from src.pipeline.run_contract import ContractError, digest, encode
 
 SQL_PATH = Path(__file__).with_name("prior_season_features.sql")
-COMPATIBILITY_PATH = Path(__file__).with_name("preparation_identity_v1.json")
+COMPATIBILITY_PATH = Path(__file__).with_name("preparation_identity_v2.json")
 LEGACY_IMPLEMENTATION_SHA256 = "e583b79e8bef1e2c1d13adf25a6c595eb67ae569bd9a190a86b9c48f46d18725"
+# Version 1 bridged the query-verification correction; version 2 adds the reviewed postseason
+# support edits. Each changed file is listed with its original and runtime hash and a reason.
+COMPATIBLE_CHANGES = frozenset({"cloud_preparation.py", "preparation_contract.py", "games.py",
+                                "run_contract.py", "cloud_ingestion.py"})
 DATA_FILES = ("train.csv", "holdout.csv", "prediction.csv", "team_season_aggregates.csv",
               "exclusions.json", "dataset_report.json")
 
@@ -52,12 +56,12 @@ def validate(event):
 
 
 def implementation_hash():
-    """Retain v1 identity only for the explicitly pinned query-verification correction.
+    """Retain the original identity only for the explicitly pinned, reviewed source edits.
 
-    Runtime source bytes must match the packaged compatibility record. Original
-    source hashes remain anchored to the deployed implementation, so request,
-    selection and query-token identities do not change during this recovery.
-    A later source change must not silently inherit this compatibility bridge.
+    Runtime source bytes must match the packaged compatibility record (version 2: the
+    query-verification correction plus postseason support). Original source hashes remain
+    anchored to the deployed implementation, so request, selection and query-token identities
+    do not change. A later source change must not silently inherit this compatibility bridge.
     """
     root = Path(__file__).resolve().parents[1]
     paths = [Path(dataset.__file__), Path(games.__file__), Path(__file__), SQL_PATH,
@@ -68,11 +72,18 @@ def implementation_hash():
     record = json.loads(COMPATIBILITY_PATH.read_bytes(), object_pairs_hook=games._unique_keys)
     original = record.get("identity_source_sha256")
     runtime = record.get("runtime_source_sha256")
-    if (record.get("compatibility_version") != 1 or not isinstance(original, dict)
-            or not isinstance(runtime, dict) or original.keys() != actual.keys()
-            or runtime != actual or digest(encode(original)) != LEGACY_IMPLEMENTATION_SHA256
-            or {name for name in actual if actual[name] != original[name]}
-            != {"cloud_preparation.py", "preparation_contract.py"}):
+    changes = record.get("changes")
+    changed = {name for name in actual if isinstance(original, dict) and actual[name] != original.get(name)}
+    if (record.get("compatibility_version") != 2 or set(record) != {"compatibility_version",
+            "identity_source_sha256", "runtime_source_sha256", "changes"}
+            or not isinstance(original, dict) or not isinstance(runtime, dict) or not isinstance(changes, dict)
+            or original.keys() != actual.keys() or runtime != actual
+            or digest(encode(original)) != LEGACY_IMPLEMENTATION_SHA256
+            or changed != COMPATIBLE_CHANGES or set(changes) != changed
+            or any(not isinstance(changes[name], dict) or set(changes[name]) != {"old_sha256", "new_sha256", "reason"}
+                   or changes[name]["old_sha256"] != original[name] or changes[name]["new_sha256"] != actual[name]
+                   or not isinstance(changes[name]["reason"], str) or not changes[name]["reason"].strip()
+                   for name in changed)):
         raise ContractError("Preparation source compatibility check failed; no query identity can be reused.")
     return LEGACY_IMPLEMENTATION_SHA256
 

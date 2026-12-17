@@ -31,7 +31,7 @@ def model_evidence(store, reference):
     ledger = store.prefix+'/cloud-modeling/training/'+reference['training_token_sha256']
     raw = verified_object(store,ledger+'/complete.json',reference['training_receipt_sha256']);receipt = baseline.read_json(raw)
     baseline.check_status(receipt)
-    request = model_contract.validate(receipt['request'],'training');token,model_id,release = model_contract.identities(request)
+    request = model_contract.validate(receipt['request'],'training');token,model_id,release = model_contract.identities(request,reference)
     if token != reference['training_token_sha256'] or model_id != reference['model_id'] or receipt['state'] != 'completed':
         raise ContractError('Protected model identity differs.')
     claim = verified_object(store,ledger+'/claim.json',receipt['claim_sha256'])

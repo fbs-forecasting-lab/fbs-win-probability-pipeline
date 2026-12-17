@@ -1,0 +1,52 @@
+{
+  "changes": {
+    "cloud_ingestion.py": {
+      "new_sha256": "745af5a2b602556b8348f73ab4dac02c80569bdf6d1a3eed6696ed16ee14d3d2",
+      "old_sha256": "0b1335dd49ee42e091623b51d4efde7a78fad7414e2ded793a47cd0aaa427650",
+      "reason": "Passes the postseason season type to the CFBD query and capture check. Regular captures are unchanged."
+    },
+    "cloud_preparation.py": {
+      "new_sha256": "02f95cee15892b781f2c91bc285a43841003c9c7c7a2a298df1a540dc61f699d",
+      "old_sha256": "e6b309a2c638db39178daf92edf9f5619cb0aed229361d6ac2ce70b7cb980faa",
+      "reason": "Version 1 query-verification correction; verify_origin now takes the capture season type from the verified snapshot (postseason only for 2026)."
+    },
+    "games.py": {
+      "new_sha256": "e1327098fb071d18833ecd7628dfa79da78032dddd076c63e1e28a80e3617ec1",
+      "old_sha256": "0dd58bee8e742cf3741e2aebe4a5683f1daf1477f3adbe681c0ce43ab29e812f",
+      "reason": "Accepts 2026 postseason FBS snapshots. Regular-season validation, messages and normalized outputs are unchanged."
+    },
+    "preparation_contract.py": {
+      "new_sha256": "58621668dbd72fb7acd6e0a140ba4e4cdf6de254f762d3dd73e8c092b97a04a2",
+      "old_sha256": "623059b3a8a388648569f8ae11744360dd44cac865916eb4ecb5e3415cb860b4",
+      "reason": "Version 1 query-verification correction; reads this version 2 record with per-file reasons."
+    },
+    "run_contract.py": {
+      "new_sha256": "07e2d9aa08d0f8419266a907b18e49069185ebc0a4fbf87c661c4238cd18edb5",
+      "old_sha256": "c81fdb3fdb26592a615ded8e3f6fe381966c7a27ff09e42d6d0d7ef4db1e7791",
+      "reason": "Adds an optional capture season_type (postseason only for 2026). Regular capture requests are unchanged."
+    }
+  },
+  "compatibility_version": 2,
+  "identity_source_sha256": {
+    "cloud_ingestion.py": "0b1335dd49ee42e091623b51d4efde7a78fad7414e2ded793a47cd0aaa427650",
+    "cloud_preparation.py": "e6b309a2c638db39178daf92edf9f5619cb0aed229361d6ac2ce70b7cb980faa",
+    "dataset.py": "4b19a4e1c613d63cdf9f7409b51bb8ed8b9e38546d105e5f98f9f213b5130f5e",
+    "games.py": "0dd58bee8e742cf3741e2aebe4a5683f1daf1477f3adbe681c0ce43ab29e812f",
+    "preparation_contract.py": "623059b3a8a388648569f8ae11744360dd44cac865916eb4ecb5e3415cb860b4",
+    "prior_season_features.sql": "3fdc01a5f896cc91d47b3a845b7dfac1be7f42006234a021ae034047d76ce94b",
+    "run_contract.py": "c81fdb3fdb26592a615ded8e3f6fe381966c7a27ff09e42d6d0d7ef4db1e7791",
+    "s3_storage.py": "787bfe1021c3c56603a6aca740698ced4379a2aad6f3872fb27cdee458f82725",
+    "storage.py": "ebb9360df0fed7c4a8195903326ba3c9f64f89f028228dd02b7d32487381f945"
+  },
+  "runtime_source_sha256": {
+    "cloud_ingestion.py": "745af5a2b602556b8348f73ab4dac02c80569bdf6d1a3eed6696ed16ee14d3d2",
+    "cloud_preparation.py": "02f95cee15892b781f2c91bc285a43841003c9c7c7a2a298df1a540dc61f699d",
+    "dataset.py": "4b19a4e1c613d63cdf9f7409b51bb8ed8b9e38546d105e5f98f9f213b5130f5e",
+    "games.py": "e1327098fb071d18833ecd7628dfa79da78032dddd076c63e1e28a80e3617ec1",
+    "preparation_contract.py": "58621668dbd72fb7acd6e0a140ba4e4cdf6de254f762d3dd73e8c092b97a04a2",
+    "prior_season_features.sql": "3fdc01a5f896cc91d47b3a845b7dfac1be7f42006234a021ae034047d76ce94b",
+    "run_contract.py": "07e2d9aa08d0f8419266a907b18e49069185ebc0a4fbf87c661c4238cd18edb5",
+    "s3_storage.py": "787bfe1021c3c56603a6aca740698ced4379a2aad6f3872fb27cdee458f82725",
+    "storage.py": "ebb9360df0fed7c4a8195903326ba3c9f64f89f028228dd02b7d32487381f945"
+  }
+}

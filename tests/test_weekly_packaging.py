@@ -61,9 +61,9 @@ class WeeklyPackagingTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('weekly_packager', ROOT/'bin/package_cloud_weekly.py')
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
         module.validate_template()
-        self.assertEqual(len(module.SOURCE_FILES), 24)
+        self.assertEqual(len(module.SOURCE_FILES), 26)
         self.assertTrue(all(n.startswith('src/') for n in module.SOURCE_FILES))
-        self.assertIn('src/pipeline/preparation_identity_v1.json', module.SOURCE_FILES)
+        self.assertIn('src/pipeline/preparation_identity_v2.json', module.SOURCE_FILES)
         self.assertNotIn('src/pipeline/deployment_preflight.py', module.SOURCE_FILES)
 
     def test_raw_manifest_list_contexts_allow_only_supported_seasons_and_one_key(self):

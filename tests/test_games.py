@@ -169,6 +169,7 @@ class GameNormalizationTests(unittest.TestCase):
                 self.assertTrue(exclusions["quarantined"][0]["reasons"])
 
     def test_manifest_year_week_and_season_type_must_match_rows(self):
+        # A postseason row inside a regular-season manifest is still quarantined, never mixed in.
         for changes in ({"season": 2026}, {"week": 4}, {"seasonType": "postseason"}):
             with self.subTest(changes=changes):
                 _, rows, _, report = self.run_snapshot(self.snapshot([game(**changes)], week=3))
@@ -202,6 +203,9 @@ class GameNormalizationTests(unittest.TestCase):
             {"approved_for_predictor_use": True}, {"approved_for_predictor_use": 0},
             {"request_parameters": {"year": True, "seasonType": "regular", "classification": "fbs"}},
             {"request_parameters": {"year": 2025, "seasonType": "regular", "classification": "fbs", "week": -1}},
+            # Postseason is accepted only for the 2026 scoring season; history stays regular season.
+            {"request_parameters": {"year": 2025, "seasonType": "postseason", "classification": "fbs"}},
+            {"request_parameters": {"year": 2025, "seasonType": "both", "classification": "fbs"}},
         ]
         for changes in cases:
             with self.subTest(changes=changes):

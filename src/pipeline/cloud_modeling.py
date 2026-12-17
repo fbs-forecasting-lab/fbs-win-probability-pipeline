@@ -215,7 +215,7 @@ def trusted_model(store, request, root):
     baseline.check_status(receipt)
     training = contract.validate(receipt['request'], 'training')
     check_reference(store, training)
-    token, model_id, release = contract.identities(training)
+    token, model_id, release = contract.identities(training, request)
     if (receipt.get('state') != 'completed' or model_id != request['model_id'] or receipt.get('model_id') != model_id
             or token != request['training_token_sha256'] or receipt.get('implementation_sha256') != release):
         raise ContractError('Model reference is not a completed result from the trusted training implementation.')

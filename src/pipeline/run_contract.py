@@ -7,6 +7,8 @@ import re
 
 STATUS = {"dataset_mode": "retrospective_demo", "historical_availability_verified": False,
           "approved_for_point_in_time_forecasting": False, "approved_for_predictor_use": False}
+# Postseason captures are allowed only for the season being scored; history stays regular season.
+POSTSEASON_SEASONS = frozenset({2026})
 
 
 class ContractError(ValueError):
@@ -28,8 +30,8 @@ def now():
 def validate(event):
     """Reject unknown fields (including secrets) before any external calls."""
     required = {"schema_version", "season", "idempotency_token"}
-    if not isinstance(event, dict) or not required <= event.keys() or event.keys() - required - {"week"}:
-        raise ContractError("Expected only schema_version, season, idempotency_token and optional week.")
+    if not isinstance(event, dict) or not required <= event.keys() or event.keys() - required - {"week", "season_type"}:
+        raise ContractError("Expected only schema_version, season, idempotency_token and optional week and season_type.")
     if type(event["schema_version"]) is not int or event["schema_version"] != 1:
         raise ContractError("Expected request schema_version 1.")
     if type(event["season"]) is not int or not 1869 <= event["season"] <= 9999:
@@ -39,8 +41,13 @@ def validate(event):
     token = event["idempotency_token"]
     if not isinstance(token, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{7,63}", token):
         raise ContractError("Token must contain 8–64 lowercase letters, digits or hyphens.")
+    season_type = event.get("season_type", "regular")
+    if season_type not in ("regular", "postseason"):
+        raise ContractError("season_type must be regular or postseason; omit it for regular.")
+    if season_type == "postseason" and event["season"] not in POSTSEASON_SEASONS:
+        raise ContractError("Postseason captures are allowed only for the 2026 scoring season.")
     request = {"schema_version": 1, "season": event["season"], "week": event.get("week"),
-               "endpoint": "cfbd/games", "season_type": "regular", "classification": "fbs"}
+               "endpoint": "cfbd/games", "season_type": season_type, "classification": "fbs"}
     return request, digest(token.encode()), digest(encode(request))
 
 

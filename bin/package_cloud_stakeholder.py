@@ -26,7 +26,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--validate-only',action='store_true')
     parser.add_argument('--output-dir',type=Path);parser.add_argument('--dependencies-dir',type=Path)
     a=parser.parse_args();validate_template()
-    if a.validate_only:print('Eight-resource stakeholder template and 37 project files validated; not deployed.')
+    if a.validate_only:print('Eight-resource stakeholder template and 39 project files validated; not deployed.')
     elif a.output_dir:
         pack=monitor.weekly.packaging;pack.SOURCE_FILES=SOURCE_FILES;pack.validate_template=validate_template
         path=pack.build(a.output_dir,a.dependencies_dir);path.rename(path.with_name('cloud-stakeholder.zip'))

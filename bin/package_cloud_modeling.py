@@ -16,7 +16,8 @@ SOURCE_FILES = ('src/__init__.py','src/models/__init__.py','src/features/__init_
  'src/models/baseline.py','src/models/predict.py','src/evaluation/metrics.py',
  'src/features/dataset.py','src/features/games.py','src/ingestion/storage.py',
  'src/ingestion/cfbd.py','src/ingestion/s3_storage.py','src/pipeline/cloud_ingestion.py',
- 'src/pipeline/run_contract.py','src/pipeline/model_contract.py','src/pipeline/cloud_modeling.py')
+ 'src/pipeline/run_contract.py','src/pipeline/model_contract.py','src/pipeline/cloud_modeling.py',
+ 'src/pipeline/model_bridge.py','src/pipeline/model_identity_bridge_v1.json')
 LIMIT = 250 * 1024 * 1024
 
 

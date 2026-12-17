@@ -1,0 +1,41 @@
+{
+  "bridge_version": 1,
+  "changed_files": {
+    "src/features/games.py": {
+      "new_sha256": "e1327098fb071d18833ecd7628dfa79da78032dddd076c63e1e28a80e3617ec1",
+      "old_sha256": "0dd58bee8e742cf3741e2aebe4a5683f1daf1477f3adbe681c0ce43ab29e812f",
+      "reason": "Accepts 2026 postseason FBS snapshots. Regular-season validation, messages and normalized outputs are unchanged."
+    },
+    "src/pipeline/cloud_modeling.py": {
+      "new_sha256": "61be29bda15d2011d073e333c27b3f85784a4ea47abff72a9c298364633cd543",
+      "old_sha256": "eeb37020e8e9fa7373492e82f63847bd1cf463a8cfe589ee6bc38325916f5ecd",
+      "reason": "Commit a813bdb added a verify_bundle docstring; trusted_model now passes the model reference to identities so verification can use this bridge. No training, model or scoring logic changed."
+    },
+    "src/pipeline/model_contract.py": {
+      "new_sha256": "9bae51d0a41f41e7036aec9334aa7d577d5db9ec4a645b5d6933f63c4ca0bc75",
+      "old_sha256": "95717c01841ecb1ac1253436415373b94361f91eecd8638c8d61074bc1bfcf9a",
+      "reason": "source_hashes is split out of implementation_hash, and identities consults this bridge only when a saved model reference is being verified."
+    },
+    "src/pipeline/run_contract.py": {
+      "new_sha256": "07e2d9aa08d0f8419266a907b18e49069185ebc0a4fbf87c661c4238cd18edb5",
+      "old_sha256": "c81fdb3fdb26592a615ded8e3f6fe381966c7a27ff09e42d6d0d7ef4db1e7791",
+      "reason": "Adds an optional capture season_type (postseason only for 2026). Regular capture requests are unchanged."
+    }
+  },
+  "model_id": "13af20a74852d68281c9c904162c494ca1f96f2f444f43ad01192a0b19eb9439",
+  "training_implementation_sha256": "8d27677fa88b206577b518a0d709a48ff09a1676e6644f859ae20445ce06a0e4",
+  "training_receipt_sha256": "eb744f91bed0f3ebe8d3f294ed2a1f2870b152c2e3a6b18b0a5550120e426d18",
+  "training_source_sha256": {
+    "src/evaluation/metrics.py": "17289af328329acd2bbf8325ba1233d7d99db61840aa454414225348e3f470e5",
+    "src/features/dataset.py": "4b19a4e1c613d63cdf9f7409b51bb8ed8b9e38546d105e5f98f9f213b5130f5e",
+    "src/features/games.py": "0dd58bee8e742cf3741e2aebe4a5683f1daf1477f3adbe681c0ce43ab29e812f",
+    "src/ingestion/s3_storage.py": "787bfe1021c3c56603a6aca740698ced4379a2aad6f3872fb27cdee458f82725",
+    "src/ingestion/storage.py": "ebb9360df0fed7c4a8195903326ba3c9f64f89f028228dd02b7d32487381f945",
+    "src/models/baseline.py": "601f0ae57b23d9ae81e58a6f5b2d1ddf7ddcf687369a13f1d0d2f41d73161b90",
+    "src/models/predict.py": "1ff3c765995c2c87cc49986b671d992557d1d77d206a874b56d2c6b274e4a32f",
+    "src/pipeline/cloud_modeling.py": "eeb37020e8e9fa7373492e82f63847bd1cf463a8cfe589ee6bc38325916f5ecd",
+    "src/pipeline/model_contract.py": "95717c01841ecb1ac1253436415373b94361f91eecd8638c8d61074bc1bfcf9a",
+    "src/pipeline/run_contract.py": "c81fdb3fdb26592a615ded8e3f6fe381966c7a27ff09e42d6d0d7ef4db1e7791"
+  },
+  "training_token_sha256": "039a44034f86a367212170b1c2348b87a3b45709c74dc509f15dfd22b0a585fd"
+}

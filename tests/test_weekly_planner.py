@@ -156,7 +156,8 @@ class WeekTableTests(PlannerCase):
                 message, _ = self.refused(firing(kickoff), now=at(kickoff))
                 self.assertIn('outside the fixed Week 14/15', message)
 
-    def test_week13_and_postseason_times_are_refused(self):
+    def test_week13_and_postseason_times_are_refused_for_regular_firings(self):
+        # A firing without season_type stays on the Week 14/15 table; postseason needs season_type postseason.
         for scheduled in ('2026-11-23T08:00:00Z', '2026-11-30T07:00:00Z', '2026-12-13T17:00:00Z',
                           '2026-12-14T17:00:00Z', '2026-12-19T17:00:00Z', '2027-01-19T00:30:00Z', '2025-12-01T17:00:00Z'):
             with self.subTest(scheduled=scheduled):
@@ -229,6 +230,83 @@ class TokenTests(PlannerCase):
             self.assertNotIn(token, PRIOR_TOKENS)
             self.assertFalse(token.startswith('pm'))
         self.assertEqual(len(set(self.all_tokens())), len(self.all_tokens()))
+
+
+POST_SCHEDULE = 'arn:aws:scheduler:us-east-1:000000000000:schedule/default/fbs-weekly-planner-postseason-monthu'
+
+
+def post_firing(scheduled='2026-12-21T14:00:00Z', **changes):
+    return firing(scheduled, **({'schedule_arn': POST_SCHEDULE, 'season_type': 'postseason'} | changes))
+
+
+class PostseasonTests(PlannerCase):
+    def test_token_is_dated_postseason_week_one_and_never_a_regular_token(self):
+        self.assertEqual(planner.tokens(1, None, '20261217'),
+                         ('fbs-sched-2026-p01-20261217', 'fbs-sched-2026-p01-20261217-capture'))
+        self.assertEqual(planner.tokens(1, 'r2', '20261217')[0], 'fbs-sched-2026-p01-20261217-r2')
+        regular = {t for week in (1, 14, 15) for label in (None, 'r2') for t in planner.tokens(week, label)}
+        post = {t for label in (None, 'r2') for t in planner.tokens(1, label, '20261221')}
+        self.assertFalse(regular & post)
+        self.assertFalse(post & set(PRIOR_TOKENS))
+        for token in post:
+            self.assertRegex(token, planner.TOKEN)
+        for date in ('2026121', '2026-12-21', '../x'):
+            with self.subTest(date=date), self.assertRaises(planner.PlannerError):
+                planner.tokens(1, None, date)
+
+    def test_token_date_is_the_new_york_calendar_date_throughout_the_window(self):
+        start, end = planner.POSTSEASON_WINDOW
+        moment = start
+        while moment < end:
+            self.assertEqual(planner.postseason_date(moment), moment.astimezone(NEW_YORK).strftime('%Y%m%d'))
+            moment += timedelta(minutes=30)
+        self.assertEqual((start.astimezone(NEW_YORK).hour, end.astimezone(NEW_YORK).hour), (3, 3))
+        self.assertEqual(start, planner.WINDOWS[15][1])  # postseason begins exactly where Week 15 ends
+        for outside in (start - timedelta(microseconds=1), end):
+            with self.assertRaisesRegex(planner.PlannerError, 'outside the fixed 2026 postseason window'):
+                planner.postseason_date(outside)
+
+    def test_postseason_request_scores_week_one_with_the_pinned_model_and_cutoff(self):
+        result = self.start(post_firing('2026-12-18T00:15:00Z'))
+        request = self.sent()
+        self.assertEqual((result['week'], result['run_token']), (1, 'fbs-sched-2026-p01-20261217'))
+        pinned = synthetic_pinned()
+        self.assertEqual(request, {
+            'schema_version': 1, 'season': 2026, 'week': 1, 'season_type': 'postseason',
+            'forecast_cutoff': '2026-12-18T01:00:00Z', 'run_token': 'fbs-sched-2026-p01-20261217',
+            'history_sources': pinned['history_sources'], 'model_reference': pinned['model_reference'],
+            'scoring_source': {'mode': 'capture', 'capture_token': 'fbs-sched-2026-p01-20261217-capture'},
+            'previous_run': None, 'allow_retrospective_demo': True})
+        self.assertEqual(weekly_contract.validate(request), request)
+
+    def test_second_firing_on_the_same_date_is_refused_and_a_retry_is_not(self):
+        client = StubStates()
+        self.start(post_firing('2026-12-21T14:00:00Z'), client=client)
+        self.assertEqual(self.start(post_firing('2026-12-21T14:00:00Z', attempt='2'), client=client)['state'], 'started')
+        with self.assertRaisesRegex(planner.PlannerError, 'ExecutionAlreadyExists'):
+            self.start(post_firing('2026-12-21T20:00:00Z'), client=client)
+        self.assertEqual([c['name'] for c in client.calls], ['fbs-sched-2026-p01-20261221'] * 3)
+        self.assertEqual(self.start(post_firing('2026-12-24T14:00:00Z'), client=client)['run_token'],
+                         'fbs-sched-2026-p01-20261224')
+
+    def test_bad_season_type_window_and_cutoff_are_refused_before_any_client(self):
+        for value in ('regular', 'Postseason', 'bowl', 1, None):
+            with self.subTest(value=value):
+                self.assertIn('season_type must be postseason', self.refused(post_firing(season_type=value),
+                                                                             now=at('2026-12-21T14:00:00Z'))[0])
+        for scheduled, message in (('2026-12-12T07:59:00Z', 'outside the fixed 2026 postseason window'),
+                                   ('2027-01-26T08:00:00Z', 'outside the fixed 2026 postseason window'),
+                                   ('2027-01-26T07:30:00Z', 'after the scheduled week ends')):
+            with self.subTest(scheduled=scheduled):
+                self.assertIn(message, self.refused(post_firing(scheduled), now=at(scheduled))[0])
+
+    def test_regular_firing_bytes_and_log_match_the_base_commit(self):
+        # request_sha256 values produced by weekly_planner.py at 27dd6c3 for the same synthetic firings.
+        self.assertEqual(self.start()['request_sha256'], 'ab560c2584557b6c33c29fcbe4a978f913b83c69b3cd366f418e46b0d052ef14')
+        self.assertEqual(self.start(firing('2026-12-08T12:00:00Z', label='r2'))['request_sha256'],
+                         '6d9ad702fc18b0b2598573f95d7748570666df336467d7866f087de2e70a0894')
+        self.assertEqual(set(json.loads(self.logs[0])), set(planner.LOG_FIELDS))
+        self.assertNotIn('season_type', self.sent())
 
 
 class ContractTests(PlannerCase):

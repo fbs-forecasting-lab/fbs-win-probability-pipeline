@@ -20,16 +20,19 @@ from src.pipeline import weekly_planner as planner
 from tests import test_weekly_planner as planner_tests
 
 ROOT = Path(__file__).resolve().parents[1]
+POSTSEASON_SCHEDULES = {'PostseasonFirstSchedule', 'PostseasonRecurringSchedule'}
 BASE_COMMIT = 'c1fdc3ec1b340fe69868c80033439b786302d00e'
-PROTECTED = ('infra/cloud-weekly.yaml', 'src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py',
-             'src/pipeline/run_contract.py', 'src/pipeline/model_contract.py', 'src/pipeline/cloud_ingestion.py',
-             'src/ingestion/cfbd.py', 'src/evaluation/week13.py')
+# Postseason support deliberately changed weekly_contract.py, cloud_weekly.py, run_contract.py,
+# model_contract.py, cloud_ingestion.py and cfbd.py. Their model and preparation identities are
+# covered by the reviewed records checked in tests/test_model_bridge.py; these stay untouched.
+PROTECTED = ('infra/cloud-weekly.yaml', 'src/evaluation/week13.py')
 NEW_YORK = ZoneInfo('America/New_York')
 RESOURCES = {
     'PlannerLogs': 'AWS::Logs::LogGroup', 'PlannerRole': 'AWS::IAM::Role', 'Planner': 'AWS::Lambda::Function',
     'PlannerAsync': 'AWS::Lambda::EventInvokeConfig', 'ScheduleRole': 'AWS::IAM::Role',
     'Week14ProofSchedule': 'AWS::Scheduler::Schedule', 'Week14BackupSchedule': 'AWS::Scheduler::Schedule',
-    'TuesdaySchedule': 'AWS::Scheduler::Schedule', 'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
+    'TuesdaySchedule': 'AWS::Scheduler::Schedule', 'PostseasonFirstSchedule': 'AWS::Scheduler::Schedule',
+    'PostseasonRecurringSchedule': 'AWS::Scheduler::Schedule', 'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
 }
 PLACEHOLDERS = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_arn': '<aws.scheduler.schedule-arn>',
                 'execution_id': '<aws.scheduler.execution-id>', 'attempt': '<aws.scheduler.attempt-number>'}
@@ -49,14 +52,14 @@ def utc(text):
 
 def cron_firings(expression, zone, start, end):
     """Enumerate a Scheduler cron(minute hour ? * DAY *) expression in local wall time within [start, end)."""
-    match = re.fullmatch(r'cron\(([0-9]+) ([0-9]+) \? \* ([A-Z]{3}) \*\)', expression)
-    minute, hour, weekday = int(match[1]), int(match[2]), DAYS.index(match[3])
+    match = re.fullmatch(r'cron\(([0-9]+) ([0-9]+) \? \* ([A-Z]{3}(?:,[A-Z]{3})*) \*\)', expression)
+    minute, hour, weekdays = int(match[1]), int(match[2]), {DAYS.index(d) for d in match[3].split(',')}
     day, firings = start.astimezone(zone).date() - timedelta(days=1), []
     while True:
         local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
         if local >= end:
             return firings
-        if day.weekday() == weekday and local >= start:
+        if day.weekday() in weekdays and local >= start:
             firings.append(local.astimezone(timezone.utc))
         day += timedelta(days=1)
 
@@ -78,7 +81,9 @@ class PlannerTemplateTests(unittest.TestCase):
 
     def test_template_parses_with_exactly_nine_named_resources(self):
         self.assertEqual({n: r['Type'] for n, r in self.resources.items()}, RESOURCES)
-        self.assertEqual(set(self.template['Parameters']), {'CodeBucket', 'CodeKey', 'PinnedRequest', 'StateMachineArn'})
+        self.assertEqual(set(self.template['Parameters']), {'CodeBucket', 'CodeKey', 'PinnedRequest', 'StateMachineArn',
+                                                            'PostseasonFirstRunTime', 'PostseasonFirstRunState',
+                                                            'PostseasonRecurringState'})
         load_packager().validate_template()
         text = (ROOT/'infra/cloud-weekly-planner.yaml').read_text()
         self.assertEqual(text, json.dumps(self.template, indent=2)+'\n')  # same JSON style as the other stacks
@@ -92,7 +97,7 @@ class PlannerTemplateTests(unittest.TestCase):
             'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED'),
             'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED'),
         }
-        self.assertEqual(set(self.schedules), set(expected))
+        self.assertEqual(set(self.schedules) - POSTSEASON_SCHEDULES, set(expected))
         for name, (schedule, expression, state) in expected.items():
             with self.subTest(schedule=name):
                 props = self.schedules[name]
@@ -111,7 +116,7 @@ class PlannerTemplateTests(unittest.TestCase):
         # EventBridge Scheduler rejects bounds without milliseconds; the 2026-11-28 create rolled back on ...00Z.
         pattern = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
         bounds = [(n, k, p[k]) for n, p in self.schedules.items() for k in ('StartDate', 'EndDate') if k in p]
-        self.assertEqual(len(bounds), 2)
+        self.assertEqual(len(bounds), 4)
         for name, key, value in bounds:
             with self.subTest(schedule=name, key=key):
                 self.assertIsNotNone(re.fullmatch(pattern, value), value)
@@ -129,7 +134,8 @@ class PlannerTemplateTests(unittest.TestCase):
                 self.assertEqual(target['Arn'], {'Fn::GetAtt': ['Planner', 'Arn']})
                 self.assertEqual(target['RoleArn'], {'Fn::GetAtt': ['ScheduleRole', 'Arn']})
                 label = {'label': 'r2'} if name == 'Week14BackupSchedule' else {}
-                self.assertEqual(json.loads(target['Input']), dict(PLACEHOLDERS, **label))
+                season = {'season_type': 'postseason'} if name in POSTSEASON_SCHEDULES else {}
+                self.assertEqual(json.loads(target['Input']), dict(PLACEHOLDERS, **label, **season))
 
     def test_retry_policies_async_retries_concurrency_and_runtime(self):
         for name, props in self.schedules.items():
@@ -186,6 +192,73 @@ class PlannerTemplateTests(unittest.TestCase):
                 self.assertEqual((result['week'], result['run_token']), (week, token))
                 request = json.loads(client.calls[0]['input'])
                 self.assertEqual((request['forecast_cutoff'], request['scoring_source']['capture_token']), (cutoff, token+'-capture'))
+
+
+class PostseasonScheduleTests(unittest.TestCase):
+    def setUp(self):
+        self.template = json.loads((ROOT/'infra/cloud-weekly-planner.yaml').read_text())
+        self.schedules = {n: r['Properties'] for n, r in self.template['Resources'].items()
+                          if r['Type'] == 'AWS::Scheduler::Schedule'}
+
+    def plan(self, props, moment):
+        arn = 'arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + props['Name']
+        rendered = props['Target']['Input'].replace('<aws.scheduler.scheduled-time>', utc_text(moment)).replace(
+            '<aws.scheduler.schedule-arn>', arn).replace('<aws.scheduler.execution-id>', 'd32c5kddcf5bb8c3').replace(
+            '<aws.scheduler.attempt-number>', '1')
+        client = planner_tests.StubStates()
+        result = planner.run(json.loads(rendered), planner_tests.environ(), moment, lambda: client, lambda line: None)
+        return result, json.loads(client.calls[0]['input'])
+
+    def test_postseason_schedules_default_to_disabled_and_need_an_explicit_first_time(self):
+        parameters = self.template['Parameters']
+        for name in ('PostseasonFirstRunState', 'PostseasonRecurringState'):
+            self.assertEqual((parameters[name]['Default'], parameters[name]['AllowedValues']), ('DISABLED', ['DISABLED', 'ENABLED']))
+        self.assertNotIn('Default', parameters['PostseasonFirstRunTime'])
+        first, recurring = self.schedules['PostseasonFirstSchedule'], self.schedules['PostseasonRecurringSchedule']
+        self.assertEqual((first['Name'], first['ScheduleExpression'], first['State']),
+                         ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
+                          {'Ref': 'PostseasonFirstRunState'}))
+        self.assertEqual((recurring['Name'], recurring['ScheduleExpression'], recurring['State']),
+                         ('fbs-weekly-planner-postseason-monthu', 'cron(0 9 ? * MON,THU *)', {'Ref': 'PostseasonRecurringState'}))
+        for props in (first, recurring):
+            self.assertEqual((props['ScheduleExpressionTimezone'], props['FlexibleTimeWindow']), ('America/New_York', {'Mode': 'OFF'}))
+            self.assertRegex(props['Name'], planner.SCHEDULE_ARN.rsplit('/', 1)[1])
+        pattern = parameters['PostseasonFirstRunTime']['AllowedPattern']
+        for value, allowed in (('2026-12-17T19:15:00', True), ('2027-01-25T20:00:00', True),
+                               ('2026-12-17T19:15', False), ('2026-12-17 19:15:00', False), ('2027-02-01T09:00:00', False)):
+            self.assertEqual(re.fullmatch(pattern, value) is not None, allowed, value)
+
+    def test_recurring_schedule_fires_monday_and_thursday_9am_december_21_through_january_25(self):
+        props = self.schedules['PostseasonRecurringSchedule']
+        zone = ZoneInfo(props['ScheduleExpressionTimezone'])
+        firings = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
+        local = [f.astimezone(zone) for f in firings]
+        self.assertEqual((local[0].date().isoformat(), local[-1].date().isoformat()), ('2026-12-21', '2027-01-25'))
+        self.assertEqual(len(firings), 11)
+        self.assertTrue(all(d.weekday() in (0, 3) and (d.hour, d.minute) == (9, 0) for d in local))
+        self.assertTrue(all(d.utcoffset() == timedelta(hours=-5) for d in local))
+        tokens = set()
+        for fired in firings:
+            with self.subTest(fired=fired):
+                result, request = self.plan(props, fired)
+                date = fired.astimezone(zone).strftime('%Y%m%d')
+                self.assertEqual((result['week'], result['run_token']), (1, 'fbs-sched-2026-p01-' + date))
+                self.assertEqual(request['season_type'], 'postseason')
+                self.assertEqual(request['forecast_cutoff'], utc_text(fired + timedelta(minutes=45)))
+                tokens.add(result['run_token'])
+        self.assertEqual(len(tokens), len(firings))
+
+    def test_first_run_at_a_parameter_time_plans_tonights_token(self):
+        props = self.schedules['PostseasonFirstSchedule']
+        moment = at_firing('at(2026-12-17T19:15:00)', ZoneInfo(props['ScheduleExpressionTimezone']))
+        result, request = self.plan(props, moment)
+        self.assertEqual(result['run_token'], 'fbs-sched-2026-p01-20261217')
+        self.assertEqual(request['forecast_cutoff'], '2026-12-18T01:00:00Z')
+        self.assertEqual(request['scoring_source'], {'mode': 'capture', 'capture_token': 'fbs-sched-2026-p01-20261217-capture'})
+
+
+def utc_text(moment):
+    return moment.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
 class PlannerIamTests(unittest.TestCase):

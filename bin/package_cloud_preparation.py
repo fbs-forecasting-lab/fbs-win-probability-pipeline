@@ -14,7 +14,7 @@ packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
 SOURCE_FILES = (*packaging.SOURCE_FILES, "src/features/dataset.py", "src/pipeline/preparation_contract.py",
                 "src/pipeline/cloud_preparation.py", "src/pipeline/prior_season_features.sql",
-                "src/pipeline/preparation_identity_v1.json")
+                "src/pipeline/preparation_identity_v2.json")
 
 
 def validate_template():

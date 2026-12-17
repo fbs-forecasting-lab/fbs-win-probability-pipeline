@@ -31,6 +31,8 @@ PROVENANCE_COLUMNS = (
 )
 COLUMNS = (*FIELD_NAMES.values(), *PROVENANCE_COLUMNS)
 CLASSIFICATIONS = {"fbs", "fcs", "ii", "ii/iii", "iii"}
+# Postseason snapshots are accepted only for the scoring season; history stays regular season.
+POSTSEASON_SEASONS = frozenset({2026})
 
 
 class NormalizationError(ValueError):
@@ -111,9 +113,11 @@ def load_snapshot(manifest_path: Path | str) -> Snapshot:
             or set(params) not in ({"year", "seasonType", "classification"},
                                    {"year", "seasonType", "classification", "week"})
             or not _integer(params.get("year"), 1869) or params["year"] > 9999
-            or params.get("seasonType") != "regular" or params.get("classification") != "fbs"
+            or params.get("seasonType") not in ("regular", "postseason") or params.get("classification") != "fbs"
             or ("week" in params and not _integer(params["week"]))):
         raise NormalizationError("Manifest request_parameters must match the regular-season FBS ingestion contract.")
+    if params["seasonType"] == "postseason" and params["year"] not in POSTSEASON_SEASONS:
+        raise NormalizationError("Postseason snapshots are accepted only for the 2026 scoring season.")
     try:
         retrieved_at = _utc_timestamp(manifest.get("retrieved_at"))
     except NormalizationError as exc:
@@ -184,7 +188,8 @@ def _validate_row(row: dict, params: dict) -> tuple[dict, list[str]]:
     if not _integer(row.get("week")) or ("week" in params and row["week"] != params["week"]):
         reasons.append("week: must be a nonnegative integer matching any manifest week")
     if row.get("seasonType") != params["seasonType"]:
-        reasons.append("seasonType: must match the manifest regular season")
+        reasons.append("seasonType: must match the manifest regular season" if params["seasonType"] == "regular"
+                       else "seasonType: must match the manifest postseason")
     try:
         normalized["start_date"] = _utc_timestamp(row.get("startDate"))
     except NormalizationError as exc:
