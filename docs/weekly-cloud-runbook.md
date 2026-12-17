@@ -734,3 +734,22 @@ on `v120` that day, so a newer runtime exists.
 | `fbs-weekly-planner-postseason-first` | ENABLED (at 2026-12-17T16:30:00 ET; has fired) |
 | `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 |
 | `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
+
+## Operator access
+
+From December 17, 2026, all CLI work on the pipeline runs as the IAM user
+`hampton-admin`, which requires MFA. Sign in with:
+
+```bash
+aws login --profile signin
+```
+
+That gives short-lived credentials. The `default` profile reads them through
+`credential_process`, so the AWS CLI and the project's Python (boto3 in `.venv`)
+both run as `hampton-admin` with no stored access key.
+
+- **Root.** The root user is not used for CLI work. Its access key was deactivated
+  on 2026-12-17 and will be deleted after the Monday, December 21 run.
+- **Budget.** A monthly cost budget alerts on usage before credits: credits and
+  refunds are filtered out. It alerts by email when actual spend passes 40% and
+  100% of the limit, and when forecasted spend passes 100%.
