@@ -177,7 +177,7 @@
           }
         },
         "MemorySize": 256,
-        "Timeout": 10,
+        "Timeout": 20,
         "ReservedConcurrentExecutions": 2,
         "RuntimeManagementConfig": {
           "UpdateRuntimeOn": "Manual",
@@ -225,7 +225,7 @@
         },
         "IntegrationType": "AWS_PROXY",
         "PayloadFormatVersion": "2.0",
-        "TimeoutInMillis": 12000,
+        "TimeoutInMillis": 22000,
         "IntegrationUri": {
           "Fn::GetAtt": [
             "PublicApi",

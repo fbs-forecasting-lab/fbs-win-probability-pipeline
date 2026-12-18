@@ -110,8 +110,12 @@ def validate_template(template=None):
     require(p.get('RuntimeManagementConfig') == runtime_pin() and p['RuntimeManagementConfig'].get('UpdateRuntimeOn') == 'Manual',
             'The function must carry the Manual v118 runtime pin.')
     require(p['Runtime'] == 'python3.14' and p['Handler'] == 'src.pipeline.cloud_public_api.handler', 'Wrong runtime or handler.')
-    require(p['ReservedConcurrentExecutions'] == 2 and p['Timeout'] == 10 and p['MemorySize'] == 256,
-            'Concurrency 2, timeout 10 s and 256 MB are required.')
+    require(p['ReservedConcurrentExecutions'] == 2 and p['Timeout'] == 20 and p['MemorySize'] == 256,
+            'Concurrency 2, timeout 20 s and 256 MB are required.')
+    (integration,) = _of_type(resources, 'AWS::ApiGatewayV2::Integration').values()
+    wait = integration['Properties'].get('TimeoutInMillis', 30000)
+    require(p['Timeout'] * 1000 < wait <= 30000,
+            'The integration timeout must outlast the function timeout and stay within the 30 s HTTP API limit.')
     require(set(p['Environment']['Variables']) == {'FBS_S3_BUCKET', 'FBS_S3_PREFIX', 'APPROVED_MODEL_REFERENCE'},
             'The function takes only the bucket, prefix and approved model reference.')
 
