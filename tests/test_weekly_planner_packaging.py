@@ -25,7 +25,9 @@ BASE_COMMIT = 'c1fdc3ec1b340fe69868c80033439b786302d00e'
 # Postseason support deliberately changed weekly_contract.py, cloud_weekly.py, run_contract.py,
 # model_contract.py, cloud_ingestion.py and cfbd.py. Their model and preparation identities are
 # covered by the reviewed records checked in tests/test_model_bridge.py; these stay untouched.
-PROTECTED = ('infra/cloud-weekly.yaml', 'src/evaluation/week13.py')
+# infra/cloud-weekly.yaml left this list when its runtime pin moved into the template; its reviewed
+# contents are checked against the original in tests/test_weekly_packaging.py.
+PROTECTED = ('src/evaluation/week13.py',)
 NEW_YORK = ZoneInfo('America/New_York')
 RESOURCES = {
     'PlannerLogs': 'AWS::Logs::LogGroup', 'PlannerRole': 'AWS::IAM::Role', 'Planner': 'AWS::Lambda::Function',

@@ -14,6 +14,9 @@ spec.loader.exec_module(packaging)
 SOURCE_FILES = (*packaging.SOURCE_FILES, 'src/pipeline/cloud_preparation.py', 'src/pipeline/preparation_contract.py',
                 'src/pipeline/prior_season_features.sql', 'src/pipeline/preparation_identity_v2.json',
                 'src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py')
+# Python 3.14.10 (python:3.14.mainline.v118): the model claim check compares the training Python version.
+# The monitoring packager reuses this pin, so every model-loading function shares one value.
+RUNTIME_PIN = {'UpdateRuntimeOn':'Manual','RuntimeVersionArn':'arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d'}
 
 
 def validate_template():
@@ -23,7 +26,7 @@ def validate_template():
     assert resources['Schedule']['Properties']['State'] == 'DISABLED'
     assert resources['Schedule']['Properties']['Target']['RetryPolicy']['MaximumRetryAttempts'] == 0
     assert resources['Weekly']['Properties']['Runtime'] == 'python3.14'
-    assert resources['Weekly']['Properties']['RuntimeManagementConfig']['UpdateRuntimeOn'] == 'FunctionUpdate'
+    assert resources['Weekly']['Properties']['RuntimeManagementConfig'] == RUNTIME_PIN
     assert resources['WeeklyAsync']['Properties']['MaximumRetryAttempts'] == 0
     states = resources['Workflow']['Properties']['Definition']['States']
     assert 'Retry' not in states['Advance'] and states['Budget']['Choices'][0]['NumericGreaterThanEquals'] == 7

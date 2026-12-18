@@ -17,8 +17,8 @@ weekly=importlib.util.module_from_spec(spec);spec.loader.exec_module(weekly)
 BASE_SOURCE_FILES=(*weekly.SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in
     ('monitor_contract','monitoring_metrics','monitor_storage','monitoring_view','cloud_monitoring','cloud_review','alert_notice')))
 SOURCE_FILES=(*BASE_SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in ('results','cloud_results')))
-# Python 3.14.10 (python:3.14.mainline.v118): the model claim check compares the training Python version.
-RUNTIME_PIN={'UpdateRuntimeOn':'Manual','RuntimeVersionArn':'arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d'}
+# Python 3.14.10 (python:3.14.mainline.v118); defined once in the weekly packager.
+RUNTIME_PIN=weekly.RUNTIME_PIN
 TOPIC={'Ref':'AlertTopicArn'}
 
 

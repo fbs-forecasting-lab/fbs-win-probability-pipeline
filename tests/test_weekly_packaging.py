@@ -95,7 +95,32 @@ class WeeklyPackagingTests(unittest.TestCase):
         listing, = [s for s in expected if 's3:ListBucket' in s['Action']]
         listing['Condition']['StringLike']['s3:prefix'].extend(
             {'Fn::Sub': '${ProjectPrefix}/raw/cfbd/games/season='+str(y)+'/*'} for y in range(2021, 2027))
+        # The runtime pin moved into the template (it was set outside CloudFormation on 2026-12-17).
+        original['Resources']['Weekly']['Properties']['RuntimeManagementConfig'] = self.monitoring_pin()
         self.assertEqual(self.template, original)
+
+    def monitoring_pin(self):
+        monitoring = json.loads((ROOT/'infra/cloud-monitoring.yaml').read_text())['Resources']
+        pins = [r['Properties']['RuntimeManagementConfig'] for r in monitoring.values()
+                if r['Type'] == 'AWS::Lambda::Function']
+        self.assertTrue(pins and all(p == pins[0] for p in pins))
+        return pins[0]
+
+    def test_worker_runtime_is_pinned_to_the_monitoring_runtime_version(self):
+        pin = self.resources['Weekly']['Properties']['RuntimeManagementConfig']
+        self.assertEqual(pin, self.monitoring_pin())
+        self.assertEqual(pin['UpdateRuntimeOn'], 'Manual')
+        spec = importlib.util.spec_from_file_location('weekly_packager', ROOT/'bin/package_cloud_weekly.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        self.assertEqual(module.RUNTIME_PIN, pin)
+        broken = json.loads(json.dumps(self.template))
+        broken['Resources']['Weekly']['Properties']['RuntimeManagementConfig'] = {'UpdateRuntimeOn': 'FunctionUpdate'}
+        original = Path.read_text
+        def read(path, *args, **kwargs):
+            return json.dumps(broken) if path.name == 'cloud-weekly.yaml' else original(path, *args, **kwargs)
+        with patch.object(Path, 'read_text', read):
+            with self.assertRaises(AssertionError):
+                module.validate_template()
 
     def test_real_weekly_path_respects_list_prefix_and_max_keys_policy(self):
         from tests.test_cloud_weekly import WeeklyTests, WeeklyS3
