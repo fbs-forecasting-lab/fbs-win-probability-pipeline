@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Private monitoring/review with immutable alerts, disabled event rule, and non-delivering alarms. No pipeline or model mutation.",
+  "Description": "Private monitoring/review with immutable alerts. After each weekly run a rule invokes monitoring; warning and critical alerts and the alarms email the alert topic. No pipeline or model mutation.",
   "Parameters": {
     "ProjectBucket": {
       "Type": "String"
@@ -40,6 +40,20 @@
         "false",
         "true"
       ]
+    },
+    "AlertTopicArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:fbs-pipeline-alerts",
+      "Description": "The fbs-pipeline-alerts topic from the alerts stack."
+    },
+    "RunEndRuleState": {
+      "Type": "String",
+      "AllowedValues": [
+        "DISABLED",
+        "ENABLED"
+      ],
+      "Default": "DISABLED",
+      "Description": "State of the rule that runs monitoring after every finished weekly execution."
     }
   },
   "Resources": {
@@ -180,6 +194,9 @@
                     },
                     {
                       "Fn::Sub": "arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/alert.json"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/notice.json"
                     }
                   ]
                 },
@@ -197,6 +214,9 @@
                     },
                     {
                       "Fn::Sub": "arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/alert.json"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/notice.json"
                     }
                   ],
                   "Condition": {
@@ -213,6 +233,15 @@
                   ],
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:fbs-weekly-pipeline:*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sns:Publish"
+                  ],
+                  "Resource": {
+                    "Ref": "AlertTopicArn"
                   }
                 },
                 {
@@ -258,13 +287,14 @@
           }
         },
         "MemorySize": 1536,
-        "Timeout": 180,
+        "Timeout": 300,
         "ReservedConcurrentExecutions": 1,
         "EphemeralStorage": {
           "Size": 512
         },
         "RuntimeManagementConfig": {
-          "UpdateRuntimeOn": "FunctionUpdate"
+          "UpdateRuntimeOn": "Manual",
+          "RuntimeVersionArn": "arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d"
         },
         "Environment": {
           "Variables": {
@@ -285,6 +315,9 @@
             "OMP_NUM_THREADS": "1",
             "ALLOW_ALERT_SIMULATION": {
               "Ref": "AllowAlertSimulation"
+            },
+            "ALERT_TOPIC_ARN": {
+              "Ref": "AlertTopicArn"
             }
           }
         }
@@ -461,7 +494,8 @@
           "Size": 512
         },
         "RuntimeManagementConfig": {
-          "UpdateRuntimeOn": "FunctionUpdate"
+          "UpdateRuntimeOn": "Manual",
+          "RuntimeVersionArn": "arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d"
         },
         "Environment": {
           "Variables": {
@@ -489,12 +523,14 @@
         "MaximumEventAgeInSeconds": 60
       }
     },
-    "FailureRule": {
+    "RunEndRule": {
       "Type": "AWS::Events::Rule",
       "Properties": {
-        "Name": "fbs-monitoring-workflow-failures",
-        "State": "DISABLED",
-        "Description": "Prepared failure detection; enable only after separately approved verification. No delivery subscriptions.",
+        "Name": "fbs-monitoring-after-run",
+        "State": {
+          "Ref": "RunEndRuleState"
+        },
+        "Description": "After every finished fbs-weekly-pipeline execution, run monitoring once. Monitoring never retrains or approves anything.",
         "EventPattern": {
           "source": [
             "aws.states"
@@ -509,6 +545,7 @@
               }
             ],
             "status": [
+              "SUCCEEDED",
               "FAILED",
               "TIMED_OUT",
               "ABORTED"
@@ -532,7 +569,7 @@
         ]
       }
     },
-    "FailurePermission": {
+    "RunEndPermission": {
       "Type": "AWS::Lambda::Permission",
       "Properties": {
         "FunctionName": {
@@ -542,7 +579,7 @@
         "Principal": "events.amazonaws.com",
         "SourceArn": {
           "Fn::GetAtt": [
-            "FailureRule",
+            "RunEndRule",
             "Arn"
           ]
         },
@@ -555,7 +592,7 @@
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
         "AlarmName": "fbs-weekly-execution-failures",
-        "AlarmDescription": "Investigation only; no automatic retraining, invocation or notification delivery.",
+        "AlarmDescription": "Emails the alert topic for investigation only; no automatic retraining, invocation or approval.",
         "Namespace": "AWS/States",
         "MetricName": "ExecutionsFailed",
         "Dimensions": [
@@ -573,9 +610,17 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "ActionsEnabled": false,
-        "AlarmActions": [],
-        "OKActions": [],
+        "ActionsEnabled": true,
+        "AlarmActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
         "InsufficientDataActions": []
       }
     },
@@ -583,7 +628,7 @@
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
         "AlarmName": "fbs-weekly-execution-timeouts",
-        "AlarmDescription": "Investigation only; no automatic retraining, invocation or notification delivery.",
+        "AlarmDescription": "Emails the alert topic for investigation only; no automatic retraining, invocation or approval.",
         "Namespace": "AWS/States",
         "MetricName": "ExecutionsTimedOut",
         "Dimensions": [
@@ -601,9 +646,17 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "ActionsEnabled": false,
-        "AlarmActions": [],
-        "OKActions": [],
+        "ActionsEnabled": true,
+        "AlarmActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
         "InsufficientDataActions": []
       }
     },
@@ -611,7 +664,7 @@
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
         "AlarmName": "fbs-monitoring-errors",
-        "AlarmDescription": "Investigation only; no automatic retraining, invocation or notification delivery.",
+        "AlarmDescription": "Emails the alert topic for investigation only; no automatic retraining, invocation or approval.",
         "Namespace": "AWS/Lambda",
         "MetricName": "Errors",
         "Dimensions": [
@@ -629,9 +682,17 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "ActionsEnabled": false,
-        "AlarmActions": [],
-        "OKActions": [],
+        "ActionsEnabled": true,
+        "AlarmActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
         "InsufficientDataActions": []
       }
     },
@@ -639,7 +700,7 @@
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
         "AlarmName": "fbs-monitoring-review-errors",
-        "AlarmDescription": "Investigation only; no automatic retraining, invocation or notification delivery.",
+        "AlarmDescription": "Emails the alert topic for investigation only; no automatic retraining, invocation or approval.",
         "Namespace": "AWS/Lambda",
         "MetricName": "Errors",
         "Dimensions": [
@@ -657,9 +718,17 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "ActionsEnabled": false,
-        "AlarmActions": [],
-        "OKActions": [],
+        "ActionsEnabled": true,
+        "AlarmActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
         "InsufficientDataActions": []
       }
     }

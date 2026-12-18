@@ -39,6 +39,11 @@
         "ENABLED"
       ],
       "Default": "DISABLED"
+    },
+    "AlertTopicArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:fbs-pipeline-alerts",
+      "Description": "The fbs-pipeline-alerts topic from the alerts stack."
     }
   },
   "Resources": {
@@ -375,7 +380,7 @@
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
         "AlarmName": "fbs-weekly-planner-errors",
-        "AlarmDescription": "Investigation only: a planner refusal or failure. No automatic action, retry or notification.",
+        "AlarmDescription": "Emails the alert topic on a planner refusal or failure, for investigation only. No automatic action or retry.",
         "Namespace": "AWS/Lambda",
         "MetricName": "Errors",
         "Dimensions": [
@@ -393,9 +398,17 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "ActionsEnabled": false,
-        "AlarmActions": [],
-        "OKActions": [],
+        "ActionsEnabled": true,
+        "AlarmActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "AlertTopicArn"
+          }
+        ],
         "InsufficientDataActions": []
       }
     }

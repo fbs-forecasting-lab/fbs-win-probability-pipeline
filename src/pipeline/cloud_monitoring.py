@@ -1,6 +1,12 @@
-"""Private immutable monitoring and failure alerts; no training, inference or source capture."""
+"""Private immutable monitoring and alerts; no training, inference or source capture.
+
+After every finished weekly execution an EventBridge rule invokes after_run, which checks the
+execution and, for a successful run, builds the monitoring report. Warning and critical alerts are
+also sent as short emails through the alert topic.
+"""
 
 import csv
+from datetime import timedelta
 import io
 import json
 import os
@@ -12,7 +18,7 @@ from botocore.config import Config
 
 from src.features import games
 from src.models import baseline
-from src.pipeline import cloud_modeling, model_contract, weekly_contract
+from src.pipeline import alert_notice, cloud_modeling, model_contract, weekly_contract
 from src.pipeline.cloud_preparation import verify_origin
 from src.pipeline.cloud_weekly import checked_stage
 from src.pipeline import monitor_contract as contract, monitoring_metrics as metrics, monitoring_view
@@ -190,13 +196,56 @@ def execution_run(event, store, states, approved_machine, *, simulated=False):
         return dict(STATUS,state='failed',stage='execution_monitoring',error_type=type(exc).__name__,message='Execution monitoring stopped; private evidence preserved.')
 
 
+TERMINAL=('SUCCEEDED','FAILED','TIMED_OUT','ABORTED')
+
+
+def report_request(store, run_token, execution, model_reference):
+    """The explicit report request for one finished weekly run; no outcomes, so performance stays pending."""
+    contract.token(run_token)
+    summary=store._get(store.prefix+'/weekly/runs/'+digest(run_token.encode())+'/complete.json')
+    as_of=games._utc_timestamp(execution['stopDate'].isoformat())
+    start=games._utc_timestamp((execution['stopDate']-timedelta(days=7)).isoformat())
+    token='monitor-'+run_token if len(run_token)<=56 else 'monitor-'+digest(run_token.encode())[:32]
+    return {'operation':'report','schema_version':1,'run_token':token,
+            'weekly_reference':{'run_token_sha256':digest(run_token.encode()),'summary_sha256':digest(summary)},
+            'model_reference':model_reference,'outcome_sources':[],'as_of':as_of,'windows':[{'start':start,'end':as_of}],
+            'review_reference':None,'allow_retrospective_demo':True,'evidence_mode':'saved_retrospective'}
+
+
+def after_run(execution_arn, store, states, machine, model_reference, send):
+    """Run after every finished weekly execution: execution check always, the report when it succeeded.
+
+    Warning and critical alerts go to send(run_token, reference). Nothing here retrains or approves anything.
+    """
+    execution=execution_run({'operation':'execution','schema_version':1,'execution_arn':execution_arn},store,states,machine)
+    if execution['state']!='completed':raise ContractError('Execution monitoring did not complete.')
+    detail=states.describe_execution(executionArn=execution_arn)
+    try:run_token=json.loads(detail['input'])['run_token'];contract.token(run_token)
+    except (KeyError,TypeError,ValueError):raise ContractError('Finished execution has no valid run token.') from None
+    references=list(execution['alerts']);report=None
+    if execution['pipeline_status']=='SUCCEEDED' and not execution['application_failure_count']:
+        report=report_run(report_request(store,run_token,detail,model_reference),store)
+        references+=report.get('alert_references',[])
+        if 'alert_reference' in report:references.append(report['alert_reference'])
+        elif report['state']=='failed':raise ContractError('Monitoring report failed before recording an alert.')
+    notices=[{'alert_id':r['alert_id'],'code':r['code'],'severity':r['severity'],'notice':send(run_token,r)} for r in references]
+    return dict(STATUS,state='completed',run_token=run_token,pipeline_status=execution['pipeline_status'],
+                report_state=None if report is None else report['state'],
+                report_sha256=None if report is None else report.get('report_sha256'),
+                notices=notices,operational_forecast_approved=False)
+
+
 def handler(event,context):
     try:
         machine=os.environ['WEEKLY_STATE_MACHINE_ARN']
         if isinstance(event,dict) and event.get('source')=='aws.states':
             detail=event['detail']
-            if event.get('detail-type')!='Step Functions Execution Status Change' or detail['stateMachineArn']!=machine:raise ContractError('Unexpected workflow event.')
-            event={'operation':'execution','schema_version':1,'execution_arn':detail['executionArn']}
+            if event.get('detail-type')!='Step Functions Execution Status Change' or detail['stateMachineArn']!=machine or detail['status'] not in TERMINAL:raise ContractError('Unexpected workflow event.')
+            model=json.loads(os.environ['APPROVED_MODEL_REFERENCE']);topic=os.environ['ALERT_TOPIC_ARN']
+            store=MonitorStore(boto3.client('s3',config=CONFIG),os.environ['FBS_S3_BUCKET'],os.environ['FBS_S3_PREFIX'])
+            sns=boto3.client('sns',config=CONFIG);private=(store.bucket,store.prefix)
+            def send(run_token,reference):return alert_notice.notify(store,sns,topic,run_token,reference,private)
+            return after_run(detail['executionArn'],store,boto3.client('stepfunctions',config=CONFIG),machine,model,send)
         if event.get('operation')=='simulate_alert':
             if os.environ.get('ALLOW_ALERT_SIMULATION','false')!='true' or set(event)!={'operation','schema_version','simulation_token','as_of'} or type(event['schema_version']) is not int or event['schema_version']!=1:
                 raise ContractError('Alert simulation is disabled or malformed.')

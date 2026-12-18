@@ -100,8 +100,9 @@ def validate_template():
                                                   **({'season_type': season_type} if season_type else {})),
               f'{resource} input must carry only scheduler context attributes, its label and season type.')
     alarm = resources['PlannerErrorsAlarm']['Properties']
-    check(alarm['ActionsEnabled'] is False and not alarm['AlarmActions'] and not alarm['OKActions']
-          and not alarm['InsufficientDataActions'], 'Planner alarm must have actions disabled.')
+    topic = [{'Ref': 'AlertTopicArn'}]
+    check(alarm['ActionsEnabled'] is True and alarm['AlarmActions'] == topic and alarm['OKActions'] == topic
+          and alarm['InsufficientDataActions'] == [], 'Planner alarm must email only the alert topic.')
     for role, expected in ROLE_ACTIONS.items():
         actions = {a for s in allowed_statements(resources[role]) for a in s['Action']}
         check(actions == expected, f'{role} actions changed.')

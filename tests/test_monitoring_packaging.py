@@ -15,11 +15,14 @@ class MonitoringPackagingTests(unittest.TestCase):
 
     def policy(self,role):return self.resources[role]['Properties']['Policies'][0]['PolicyDocument']['Statement']
 
-    def test_no_pipeline_start_training_query_capture_or_notification_permissions(self):
+    def test_no_pipeline_start_training_query_or_capture_and_only_topic_publish(self):
         for role in ('MonitorRole','ReviewRole'):
             actions={a for s in self.policy(role) if s['Effect']=='Allow' for a in s['Action']}
-            self.assertFalse(any(a.startswith(('lambda:','athena:','secretsmanager:','sns:','scheduler:')) for a in actions))
+            self.assertFalse(any(a.startswith(('lambda:','athena:','secretsmanager:','scheduler:')) for a in actions))
             self.assertNotIn('states:StartExecution',actions);self.assertNotIn('s3:DeleteObject',actions)
+            sns=[s for s in self.policy(role) if any(a.startswith('sns:') for a in s['Action'])]
+            if role=='MonitorRole':self.assertEqual(sns,[{'Effect':'Allow','Action':['sns:Publish'],'Resource':{'Ref':'AlertTopicArn'}}])
+            else:self.assertEqual(sns,[])
         for role,domain in [('MonitorRole','monitoring/'),('ReviewRole','monitoring/')]:
             writes=[s for s in self.policy(role) if s['Effect']=='Allow' and 's3:PutObject' in s['Action']]
             self.assertTrue(all(domain in str(s['Resource']) for s in writes))
@@ -54,13 +57,15 @@ class MonitoringPackagingTests(unittest.TestCase):
                 self.assertEqual(fixture.run_report()['state'],'completed')
         finally:fixture.doCleanups()
 
-    def test_disabled_event_rule_and_alarms_have_no_delivery_actions(self):
-        rule=self.resources['FailureRule']['Properties'];self.assertEqual(rule['State'],'DISABLED')
-        self.assertEqual(set(rule['EventPattern']['detail']['status']),{'FAILED','TIMED_OUT','ABORTED'})
+    def test_run_end_rule_and_alarms_email_only_the_alert_topic(self):
+        rule=self.resources['RunEndRule']['Properties'];self.assertEqual(rule['State'],{'Ref':'RunEndRuleState'})
+        self.assertEqual(set(rule['EventPattern']['detail']['status']),{'SUCCEEDED','FAILED','TIMED_OUT','ABORTED'})
         self.assertEqual(rule['Targets'][0]['RetryPolicy']['MaximumRetryAttempts'],0)
+        topic={'Ref':'AlertTopicArn'}
         for resource in self.resources.values():
             if resource['Type']=='AWS::CloudWatch::Alarm':
-                self.assertFalse(resource['Properties']['ActionsEnabled']);self.assertEqual(resource['Properties']['AlarmActions'],[])
+                p=resource['Properties'];self.assertIs(p['ActionsEnabled'],True)
+                self.assertEqual((p['AlarmActions'],p['OKActions'],p['InsufficientDataActions']),([topic],[topic],[]))
         spec=importlib.util.spec_from_file_location('monitor_packaging',ROOT/'bin/package_cloud_monitoring.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        module.validate_template();self.assertEqual(len(module.SOURCE_FILES),32)
+        module.validate_template();self.assertEqual(len(module.SOURCE_FILES),35);self.assertEqual(len(module.BASE_SOURCE_FILES),33)
         self.assertFalse(any(n.startswith(('data/','tests/')) for n in module.SOURCE_FILES))

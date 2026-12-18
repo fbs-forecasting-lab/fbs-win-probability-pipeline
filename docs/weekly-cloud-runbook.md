@@ -735,6 +735,255 @@ on `v120` that day, so a newer runtime exists.
 | `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 |
 | `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
 
+## Monitoring, alerts and results
+
+Built and tested offline on `feature/alerts-results` (December 17, 2026). Not
+deployed yet. Nothing in this section retrains a model, approves a forecast or
+starts a weekly run. An alert means a person investigates.
+
+### What runs when
+
+| What | When | Stack (template) |
+| --- | --- | --- |
+| Alert topic `fbs-pipeline-alerts`, one email subscription | Always on once the address is confirmed | `fbs-pipeline-alerts` (`infra/cloud-alerts.yaml`) |
+| Monitoring (`fbs-pipeline-monitoring`) | After every `fbs-weekly-pipeline` execution ends: SUCCEEDED, FAILED, TIMED_OUT or ABORTED (rule `fbs-monitoring-after-run`, parameter `RunEndRuleState`, default DISABLED) | monitoring (`infra/cloud-monitoring.yaml`) |
+| Results (`fbs-results`) | Daily at 08:00 New York, December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
+| Six alarms | Weekly execution failures and timeouts; errors in the monitoring, review, planner and results functions | monitoring, planner, results |
+
+The postseason weekly runs fire at 09:00 on Mondays and Thursdays, so the 08:00
+results job finishes before them. This matters because the ingestion function
+allows one invocation at a time.
+
+The weekly worker's stack owns no alarm and needs no change, so this work does
+not update it. Its runtime pin is still set outside CloudFormation (see
+[First postseason run](#first-postseason-run-2026-12-17)).
+
+### Runtime pins
+
+The monitoring, review and results functions are pinned in their templates:
+`RuntimeManagementConfig` is `UpdateRuntimeOn: Manual` with the runtime version
+`python:3.14.mainline.v118`
+(`arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d`).
+The model check compares the training claim's Python version (3.14.10), so these
+functions must not move to a newer runtime. `bin/package_cloud_monitoring.py
+--validate-only` and the tests refuse a template without the pin.
+
+### Monitoring after each run
+
+When a weekly execution ends, the rule invokes the existing monitoring function
+once. The function:
+
+1. runs the existing execution check: any FAILED, TIMED_OUT or ABORTED status,
+   or any stage that returned `state: failed`, is a **critical** alert;
+2. for a SUCCEEDED run, builds the existing monitoring report for that run's
+   verified summary: data quality, distribution checks and the protected-model
+   check. The report token is `monitor-<run token>`. It has no outcomes, so
+   performance stays `pending`; the results job measures performance;
+3. emails each **warning** or **critical** alert. Info alerts stay in the
+   report. A failed report records a critical `monitoring_processing_failure`
+   alert, which is also emailed.
+
+Each alert record gets at most one email. A no-overwrite marker,
+`monitoring/alerts/<alert id>/notice.json`, is written before sending, so a
+duplicate event sends nothing new. If sending fails after the marker, the
+function errors and the `fbs-monitoring-errors` alarm emails instead.
+
+### Results job
+
+Each daily run does the following, in order:
+
+1. **Final scores.** Captures go through the existing ingestion function and
+   capture contract. There is no second CFBD path. The job has its own tokens:
+
+   | Window | CFBD request | Capture token | How often |
+   | --- | --- | --- | --- |
+   | Week 14 | 2026 regular, week 14 | `fbs-results-2026-w14-YYYYMMDD` | once; later days reuse the first completed capture |
+   | Week 15 | 2026 regular, week 15 | `fbs-results-2026-w15-YYYYMMDD` | once, the same way |
+   | Postseason | 2026 postseason, week 1 | `fbs-results-2026-p01-YYYYMMDD` | every day |
+
+   A failed capture is never refetched. That day's window is
+   `outcome_capture_pending`, a `results_capture_failed` warning is emailed, and
+   the next day uses a new dated token.
+2. **Forecasts.** The job reads only the planner's own run tokens:
+   `fbs-sched-2026-w14`, `fbs-sched-2026-w15` and
+   `fbs-sched-2026-p01-YYYYMMDD` for each date from December 12 through the
+   run date, each also with `-r2`. It never lists the bucket or looks for a
+   "latest" object. Demo runs are not included. Each run's summary must be
+   withheld and complete, must match its token, week and season type, and must
+   use the approved model. Its `predictions.csv` and `eligibility.json` must
+   match the summary's hashes.
+3. **Selection and join (the Week 13 rule).** Each game takes its **latest
+   forecast stored before kickoff**. "Stored" is the S3 storage time of that
+   run's `predictions.csv`. The forecast is scored only when the final record
+   is completed, has the same season, week and sides, was observed after
+   kickoff, has **exactly** the forecast's kickoff, and is not tied. Otherwise
+   the game is unscored with one of these reasons: `no_final_record`,
+   `not_final`, `matchup_mismatch`, `observed_before_kickoff`,
+   `kickoff_mismatch`, `tied_score`, `ambiguous_simultaneous_forecasts`,
+   `forecast_stored_after_kickoff` or `outcome_capture_pending`. Unscored games
+   stay in the coverage denominator, except the last three, which have no
+   usable forecast. Normalization quarantines a tied final, so a tie shows up
+   as `no_final_record`.
+4. **Metrics.** For Week 14, Week 15, the postseason and all three combined,
+   the job reports forecasts, matched games, coverage (matched / forecasts),
+   correct picks, accuracy, Brier score and log loss. It reports the same for
+   the constant baseline, 0.5829535095715588, the training home-win rate in the
+   approved model's `evaluation.json`. The job checks that value against the
+   file. A home probability of at least 0.5 picks home.
+5. **Performance alert.** This uses `monitor_contract.POLICY`, as the
+   monitoring report does. A window, or the combined total, alerts when it has
+   at least 30 matched games, at least 80% coverage, and a Brier score more
+   than 0.05 or a log loss more than 0.10 worse than the holdout. The alert is
+   `results_performance_change_<window>`, severity warning. While the
+   condition holds, each day's results get their own alert and email.
+6. **Publication.** The results object is written once and never overwritten
+   (see the schema below). A claim fixes `as_of` before scoring, so a repeated
+   invocation on the same day returns the same object. A manual run,
+   `{"operation": "manual", "schema_version": 1, "label": "m1"}`, needs a label,
+   so it never takes the scheduled day's token. Any failure records and emails a
+   critical `results_processing_failure` alert.
+
+### What an alert email means
+
+There are two kinds of email.
+
+- **Alarm emails** come from CloudWatch, with subjects like
+  `ALARM: "fbs-results-errors" ...` and, once the metric recovers, `OK: ...`.
+  An alarm means a function errored or timed out, or a weekly execution failed
+  or timed out.
+- **Pipeline alert emails** have the subject
+  `[fbs-pipeline] <severity>: <alert type>`. The body gives the run token, the
+  alert type, the severity, the alert record ID, what to check first, and this
+  section of the runbook. Emails never contain bucket names, prefixes, account
+  IDs, ARNs or addresses. The sender refuses to send any text that looks like
+  one.
+
+| Alert type | Severity | Meaning |
+| --- | --- | --- |
+| `orchestration_failure`, `application_failure` | critical | The weekly run failed, timed out or was stopped, or a stage returned a failure |
+| `monitoring_processing_failure` | critical | Monitoring could not verify the run |
+| `invalid_features`, `invalid_probabilities` | critical | Scored rows had invalid values |
+| `quarantine_rate`, `exclusion_rate`, `missing_history_rate`, `stale_observation` | warning | A data-quality rate passed its policy limit |
+| `distribution_change_<feature>` | warning | A feature distribution moved away from training (not proof that the model is wrong) |
+| `results_performance_change_<window>` | warning | Results are worse than the holdout by more than the policy limit |
+| `results_capture_failed` | warning | A final-score capture failed; the next day retries with a new token |
+| `results_processing_failure` | critical | The results job stopped at the named stage |
+
+### How a person reviews an alert
+
+1. Read the email and note the run token and the alert record ID.
+2. Open the private alert record, `monitoring/alerts/<alert id>/alert.json`,
+   and the evidence it names: the monitoring report, the execution history or
+   the results object.
+3. Investigate what the email says to check. Do not restart a capture, rerun a
+   token or retrain anything to make an alert go away.
+4. Record the review with the existing `fbs-monitoring-review` function. The
+   transitions are acknowledged → investigating → closed, each with a reason and
+   the evidence hashes:
+
+   ```json
+   {"operation": "review", "schema_version": 1, "transition_token": "review-<alert>-01",
+    "alert_id": "<alert id>", "alert_sha256": "<alert.json sha256>",
+    "previous_sequence": 0, "previous_sha256": null, "action": "acknowledged",
+    "reviewer": "<approved reviewer>", "timestamp": "<UTC time>",
+    "reason": "investigation_requested", "evidence_hashes": ["<sha256>"], "simulation": false}
+   ```
+
+5. A real problem is fixed by a separate, reviewed change. No review action
+   retrains a model or approves a forecast.
+
+### Confirming the email subscription
+
+When the alerts stack is created, AWS emails the address an "AWS Notification -
+Subscription Confirmation" message. Nothing is delivered until someone opens it
+and follows **Confirm subscription**. Check the state without printing the
+address:
+
+```bash
+aws sns list-subscriptions-by-topic --topic-arn <alert topic ARN> \
+  --query 'Subscriptions[].SubscriptionArn' --output text
+```
+
+The value reads `PendingConfirmation` until the subscription is confirmed. To
+test delivery afterwards, force one alarm and let it recover:
+
+```bash
+aws cloudwatch set-alarm-state --alarm-name fbs-results-errors \
+  --state-value ALARM --state-reason "Delivery test"
+```
+
+One ALARM email arrives, and an OK email follows at the next one-minute
+evaluation.
+
+### Results object schema (version 1)
+
+Each run writes two objects under `<prefix>/results/2026/<results token>/`.
+The results token is `fbs-results-2026-YYYYMMDD` (New York date), or
+`fbs-results-2026-YYYYMMDD-<label>` for a manual run.
+
+- `results.json`: the results document below.
+- `complete.json`: `schema_version`, `state` (`completed`), `results_token`,
+  `as_of`, `results_sha256`, `artifact_sha256` (results key to SHA-256),
+  `alert_count`, `operational_forecast_approved` (false) and the dataset status
+  flags. It is written last.
+
+A reader, such as the Phase 3 public API, takes the newest results token whose
+`complete.json` exists. It accepts `results.json` only if its SHA-256 equals
+`results_sha256`. Neither object is ever overwritten.
+
+**`results.json` top-level fields**
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | `1` |
+| `results_token` | string | This run's token |
+| `season` | integer | `2026` |
+| `as_of` | UTC time | Observation time fixed by the run's claim; every final record was observed at or before it |
+| `model_reference` | object | `model_id`, `training_token_sha256`, `training_receipt_sha256` of the approved model |
+| `holdout` | object | The approved model's 2025 holdout `brier_score` and `log_loss` |
+| `baseline_home_probability` | number | `0.5829535095715588` |
+| `policy` | object | `monitor_contract.POLICY` as applied |
+| `windows` | object | `week14`, `week15`, `postseason`: a window summary each (below) |
+| `cumulative` | object | The same summary over all three windows, without `outcome_source` |
+| `games` | array | One row per scored game (below), ordered by kickoff |
+| `unscored` | array | `game_id`, `window`, `kickoff`, `forecast_run_token`, `reason` |
+| `excluded` | array | Games a run rejected and never forecast: `game_id`, `window`, `kickoff`, `run_token`, `reasons` |
+| `forecast_runs` | array | `run_token`, `window`, `summary_sha256`, `predictions_sha256`, `predictions_stored_at`, `forecast_cutoff`, `forecasts` |
+| `issues` | array | Performance issues found (`code`, `severity`, `count`, `brier_increase`, `log_loss_increase`) |
+| `alert_references` | array | `alert_id`, `sha256`, `code`, `severity` of each alert recorded |
+| `operational_forecast_approved` | boolean | Always false |
+| `retraining_authorized` | boolean | Always false |
+| `limitations` | array of strings | Caveats to show with the numbers |
+
+The dataset status flags (`dataset_mode` and the three approval flags) are also
+present, unchanged.
+
+**Window summary:** `forecasts`, `matched`, `coverage` (null when there are no
+forecasts), `final_records_without_forecast`, `outcome_source`, and `model` and
+`baseline`. Each of `model` and `baseline` is null until a game is matched, then
+holds `correct_picks`, `accuracy`, `brier_score` and `log_loss`.
+`outcome_source` has `capture_token` and `state` (`completed`, `pending` or
+`failed`). When completed, it also has `capture_token_sha256`,
+`capture_receipt_sha256`, `raw_sha256`, `manifest_sha256`, `retrieved_at` and
+the normalization `counts`.
+
+**Game row:** `game_id`, `window`, `matchup` (`away_team`, `home_team`,
+`away_id`, `home_id`), `kickoff`, `home_win_probability`, `forecast_run_token`,
+`forecast_stored_at`, `final_score` (`away`, `home`), `home_won`, `picked_home`,
+`correct`, `brier_contribution` (squared error of this forecast),
+`baseline_brier_contribution` and `observed_at`.
+
+### Week 13 check of the new code (offline)
+
+The new selection, join and metrics code was rerun on the private Week 13
+evidence (the frozen ledgers and the November 30 outcomes). It reproduces the
+[Week 13 results](week13-results.md): group A 37 of 52, Brier 0.2054, log loss
+0.5973; group B 41 of 62, Brier 0.2182, log loss 0.6229; the baseline on group B
+0.2489 and 0.6909; and game 401858536 unscored for `kickoff_mismatch`. Group B
+rebuilt from the three raw ledgers with the latest-before-kickoff rule gives the
+same numbers. The later forecasts carry the same probabilities, because features
+use only 2025 team summaries.
+
 ## Operator access
 
 From December 17, 2026, all CLI work on the pipeline runs as the IAM user

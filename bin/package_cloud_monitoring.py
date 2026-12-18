@@ -1,4 +1,7 @@
-"""Build the private monitoring/review package; never deploy or include data."""
+"""Build the private monitoring/review/results package; never deploy or include data.
+
+The same ZIP serves the monitoring stack (monitoring and review functions) and the results stack.
+"""
 
 import argparse
 import importlib.util
@@ -10,19 +13,40 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 spec=importlib.util.spec_from_file_location('weekly_packaging',ROOT/'bin/package_cloud_weekly.py')
 weekly=importlib.util.module_from_spec(spec);spec.loader.exec_module(weekly)
-SOURCE_FILES=(*weekly.SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in
-    ('monitor_contract','monitoring_metrics','monitor_storage','monitoring_view','cloud_monitoring','cloud_review')))
+# Monitoring and what it imports; the stakeholder package reuses this list (cloud_benchmark imports cloud_monitoring).
+BASE_SOURCE_FILES=(*weekly.SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in
+    ('monitor_contract','monitoring_metrics','monitor_storage','monitoring_view','cloud_monitoring','cloud_review','alert_notice')))
+SOURCE_FILES=(*BASE_SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in ('results','cloud_results')))
+# Python 3.14.10 (python:3.14.mainline.v118): the model claim check compares the training Python version.
+RUNTIME_PIN={'UpdateRuntimeOn':'Manual','RuntimeVersionArn':'arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d'}
+TOPIC={'Ref':'AlertTopicArn'}
+
+
+def check_alarms(resources):
+    for item in resources.values():
+        if item['Type']=='AWS::CloudWatch::Alarm':
+            p=item['Properties']
+            assert p['ActionsEnabled'] is True and p['AlarmActions']==[TOPIC] and p['OKActions']==[TOPIC] and p['InsufficientDataActions']==[]
 
 
 def validate_template():
     template=json.loads((ROOT/'infra/cloud-monitoring.yaml').read_text());r=template['Resources']
-    assert len(r)==14 and r['FailureRule']['Properties']['State']=='DISABLED'
+    assert len(r)==14 and r['RunEndRule']['Properties']['State']=={'Ref':'RunEndRuleState'}
+    assert template['Parameters']['RunEndRuleState']['Default']=='DISABLED'
     for n in ('Monitor','Review'):
         assert r[n]['Properties']['Runtime']=='python3.14' and r[n]['Properties']['ReservedConcurrentExecutions']==1
+        assert r[n]['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
         assert r[n+'Async']['Properties']['MaximumRetryAttempts']==0
-    for item in r.values():
-        if item['Type']=='AWS::CloudWatch::Alarm':
-            assert item['Properties']['ActionsEnabled'] is False and not item['Properties']['AlarmActions']
+    check_alarms(r)
+    results=json.loads((ROOT/'infra/cloud-results.yaml').read_text());q=results['Resources']
+    assert len(q)==7 and q['ResultsSchedule']['Properties']['State']=={'Ref':'ResultsScheduleState'}
+    assert results['Parameters']['ResultsScheduleState']['Default']=='DISABLED'
+    assert q['Results']['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
+    assert q['Results']['Properties']['Handler']=='src.pipeline.cloud_results.handler'
+    assert q['ResultsAsync']['Properties']['MaximumRetryAttempts']==0
+    check_alarms(q)
+    alerts=json.loads((ROOT/'infra/cloud-alerts.yaml').read_text())
+    assert 'Default' not in alerts['Parameters']['AlertEmail'] and len(alerts['Resources'])==3
     return template
 
 

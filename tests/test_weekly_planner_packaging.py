@@ -81,7 +81,7 @@ class PlannerTemplateTests(unittest.TestCase):
 
     def test_template_parses_with_exactly_nine_named_resources(self):
         self.assertEqual({n: r['Type'] for n, r in self.resources.items()}, RESOURCES)
-        self.assertEqual(set(self.template['Parameters']), {'CodeBucket', 'CodeKey', 'PinnedRequest', 'StateMachineArn',
+        self.assertEqual(set(self.template['Parameters']), {'CodeBucket', 'CodeKey', 'PinnedRequest', 'StateMachineArn', 'AlertTopicArn',
                                                             'PostseasonFirstRunTime', 'PostseasonFirstRunState',
                                                             'PostseasonRecurringState'})
         load_packager().validate_template()
@@ -154,10 +154,11 @@ class PlannerTemplateTests(unittest.TestCase):
         pattern = self.template['Parameters']['StateMachineArn']['AllowedPattern']
         self.assertRegex(planner_tests.MACHINE, r'\A' + pattern + r'\Z')
 
-    def test_alarm_actions_are_disabled(self):
+    def test_alarm_emails_only_the_alert_topic(self):
         alarm = self.resources['PlannerErrorsAlarm']['Properties']
-        self.assertIs(alarm['ActionsEnabled'], False)
-        self.assertEqual((alarm['AlarmActions'], alarm['OKActions'], alarm['InsufficientDataActions']), ([], [], []))
+        self.assertIs(alarm['ActionsEnabled'], True)
+        topic = {'Ref': 'AlertTopicArn'}
+        self.assertEqual((alarm['AlarmActions'], alarm['OKActions'], alarm['InsufficientDataActions']), ([topic], [topic], []))
         self.assertEqual((alarm['Namespace'], alarm['MetricName']), ('AWS/Lambda', 'Errors'))
         self.assertEqual(alarm['Dimensions'], [{'Name': 'FunctionName', 'Value': {'Ref': 'Planner'}}])
 
