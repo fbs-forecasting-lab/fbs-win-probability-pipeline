@@ -737,9 +737,10 @@ on `v120` that day, so a newer runtime exists.
 
 ## Monitoring, alerts and results
 
-Built and tested offline on `feature/alerts-results` (December 17, 2026). Not
-deployed yet. Nothing in this section retrains a model, approves a forecast or
-starts a weekly run. An alert means a person investigates.
+Built and tested on `feature/alerts-results` and deployed on December 17, 2026
+(see [Deployment record (alerts and results)](#deployment-record-alerts-and-results)).
+Nothing in this section retrains a model, approves a forecast or starts a weekly
+run. An alert means a person investigates.
 
 ### What runs when
 
@@ -983,6 +984,115 @@ evidence (the frozen ledgers and the November 30 outcomes). It reproduces the
 rebuilt from the three raw ledgers with the latest-before-kickoff rule gives the
 same numbers. The later forecasts carry the same probabilities, because features
 use only 2025 team summaries.
+
+### Deployment record (alerts and results)
+
+Deployed from `ade5314` on December 17, 2026 (evening ET; times below are UTC on
+December 18 unless marked ET), running as `hampton-admin`. Redacted evidence
+(`<email>`, `<bucket>`, `<prefix>`, `<account>`) is in ignored
+`data/processed/alerts-results-deploy/`. The weekly stack, the weekly worker, the
+planner stack and its schedules, and the ingestion stack were not changed.
+
+**Stacks.**
+
+| Stack | Action | Status |
+| --- | --- | --- |
+| `fbs-pipeline-alerts` | created 00:37; topic `fbs-pipeline-alerts`, one email subscription, topic policy | CREATE_COMPLETE; subscription confirmed (1 confirmed, 0 pending) |
+| `fbs-cloud-monitoring` | updated 01:18 by change set: new `CodeKey`, `AlertTopicArn`, `RunEndRuleState`; every other parameter kept | UPDATE_COMPLETE |
+| `fbs-results` | created with `ResultsScheduleState=DISABLED`, then enabled after the manual run | CREATE_COMPLETE, then UPDATE_COMPLETE |
+
+The monitoring change set added `RunEndRule` and `RunEndPermission`, modified
+both functions, `MonitorRole` and the four alarms (no replacements), and removed
+`FailureRule` (`fbs-monitoring-workflow-failures`) and `FailurePermission`. That
+rule had been created DISABLED and never fired; `RunEndRule` replaces it.
+Hampton approved the removal before the change set ran.
+
+**Code and runtime pins.** One ZIP serves both stacks.
+
+| Item | Value |
+| --- | --- |
+| ZIP SHA-256 | `859da157ba603cb73acedf492c9a36d57c514c289b944acaffe65e7752cf6adb` (79,061,304 bytes) |
+| Code key | `<prefix>/cloud-artifacts/cloud-monitoring/859da157….zip` (previous: `d502b32b….zip`) |
+| Lambda `CodeSha256` | `hZ2hV7pgPLc6zt9JLJo21XxRTCiblErK/+Zed1LPats=` on `fbs-pipeline-monitoring`, `fbs-monitoring-review` and `fbs-results` (matches the ZIP) |
+| Runtime management | `Manual`, `python:3.14.mainline.v118` (`…eaebdc1115476ede…`) on all three functions, set by the templates |
+
+**Alarms.** `fbs-weekly-execution-failures`, `fbs-weekly-execution-timeouts`,
+`fbs-monitoring-errors`, `fbs-monitoring-review-errors` and `fbs-results-errors`
+send ALARM and OK to the topic, actions enabled. `fbs-weekly-planner-errors`
+still has actions disabled and no topic: the planner stack update waits until
+after the Monday, December 21 run.
+
+**Monitoring check.** One manual invoke of `fbs-pipeline-monitoring` with a Step
+Functions status-change event (SUCCEEDED) for `fbs-sched-2026-p01-20261217`:
+
+| Item | Value |
+| --- | --- |
+| Result | `completed`, pipeline `SUCCEEDED`, report `completed` |
+| Report SHA-256 | `0e0fc208d3bbedc1b95aa8ec242383af8860cbdae9a42e5f1a326bd483f70b9e` |
+| Alerts emailed | `distribution_change_prior_win_pct_diff` (warning), `distribution_change_home_field` (warning); both `sent` |
+| Runtime | INIT_START `python:3.14.mainline.v118` |
+
+Both warnings are expected for bowl games, which are mostly at neutral sites and
+pair teams with similar records, so these features move away from the regular
+season training data. They are not evidence that the model is wrong.
+
+**Manual results run.** One invoke of `fbs-results` with
+`{"operation":"manual","schema_version":1,"label":"verify1"}`:
+token `fbs-results-2026-20261217-verify1`, `as_of` 2026-12-18T01:26:50Z,
+`completed`, 0 alerts. `results.json` SHA-256
+`b545053b2ec068047d99fd2b72672988f555ef277ea14b6ea97cc968dc758fd8` equals
+`complete.json`'s `results_sha256` and `artifact_sha256`; `complete.json` SHA-256
+`3d60d7a0dd30fcda9aa0923ade155269375a4a859066b9ff4d555fc1866cc782`. Captures:
+`fbs-results-2026-w14-20261217-verify1` (10 records),
+`-w15-20261217-verify1` (1) and `-p01-20261217-verify1` (40), all completed.
+
+| Window | Forecasts | Matched | Coverage | Correct | Brier | Log loss | Baseline Brier | Baseline log loss | Unscored |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Week 14 | 9 | 8 | 0.889 | 3 | 0.2943 | 0.7832 | 0.2361 | 0.6652 | `matchup_mismatch` 1 |
+| Week 15 | 1 | 1 | 1.000 | 0 | 0.2617 | 0.7166 | 0.1739 | 0.5396 | none |
+| Postseason | 36 | 0 | 0.000 | – | – | – | – | – | `not_final` 36 |
+| Cumulative | 46 | 9 | 0.196 | 3 | 0.2907 | 0.7758 | 0.2292 | 0.6513 | `matchup_mismatch` 1, `not_final` 36 |
+
+Nine matched games are well under the 30 that the performance alert needs, so no
+alert was raised. The holdout is Brier 0.2106, log loss 0.6096. Nine games are
+far too few to compare the model with the baseline.
+
+| Week | Game (away at home) | Home win probability | Final (away–home) | Correct |
+| --- | --- | --- | --- | --- |
+| 14 | Jacksonville State at Liberty | 0.5520 | 20–17 | no |
+| 14 | Louisiana Tech at Georgia Southern | 0.4033 | 17–41 | no |
+| 14 | Texas Tech at Utah | 0.3734 | 33–34 | no |
+| 14 | San Diego State at Boise State | 0.5414 | 17–28 | yes |
+| 14 | Wake Forest at Miami | 0.6784 | 34–31 | no |
+| 14 | Toledo at Buffalo | 0.2748 | 17–16 | yes |
+| 14 | Texas at Georgia | 0.5611 | 17–34 | yes |
+| 14 | North Texas at UTSA | 0.3977 | 38–39 | no |
+| 15 | Navy at Army | 0.4884 | 24–27 | no |
+
+Game 401869534, Indiana vs UCLA (the Big Ten championship at a neutral site), is
+unscored for `matchup_mismatch`. The forecast-time record listed UCLA at home
+(home win probability 0.1028, so the pick was Indiana); the final record lists
+Indiana at home, winning 31–21. The exact-identity join leaves it unscored, as
+designed. One Week 14 final, New Mexico vs North Dakota State, has no forecast:
+the run excluded it for `missing_away_history`. Hampton accepted 8 of 9 Week 14
+games scored as a pass.
+
+**Triggers and schedules.**
+
+| Item | State |
+| --- | --- |
+| Rule `fbs-monitoring-after-run` | **ENABLED** (parameter-only update; target `fbs-pipeline-monitoring`) |
+| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET |
+| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET) |
+
+**Email delivery.** The alarm test forced `fbs-results-errors` to ALARM at
+20:34:40 ET with a test reason; it returned to OK at 20:35:22 ET. Hampton
+confirmed that both the ALARM and the OK emails arrived. The new alarm also sent
+one OK email when it was created (20:25 ET).
+
+**Next change.** The planner alarm (wiring `fbs-weekly-planner-errors` to the
+topic) and the weekly worker's runtime pin (still set outside CloudFormation)
+move into templates in the next change.
 
 ## Operator access
 
