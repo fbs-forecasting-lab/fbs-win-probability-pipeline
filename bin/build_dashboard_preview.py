@@ -97,7 +97,8 @@ def main():
         'forbidden_keys': public_dashboard.forbidden_keys(document),
         'week13_checks': week13_check(sources, document),
         'windows': {w['window']: {s: sum(g['status'] == s for g in w['games']) for s in ('scored', 'unscored', 'upcoming')}
-                    | {'games': len(w['games']), 'correct': sum(bool(g.get('correct')) for g in w['games'])}
+                    | {'games': len(w['games']), 'correct': sum(bool(g.get('correct')) for g in w['games']),
+                       'scores_as_of': w['scores_as_of']}
                     for w in document['weeks']},
         'season_summary': document['season_summary'],
         'aws_writes': 0, 'cfbd_calls': 0,

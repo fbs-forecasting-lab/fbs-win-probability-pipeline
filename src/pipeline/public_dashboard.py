@@ -4,8 +4,13 @@ Inputs are read through a reader whose keys are relative to the private project 
 here ever sees, stores or prints the bucket or prefix. Everything is hash-verified the way the results
 job verifies it:
 
-- the newest results object is the newest ``results/2026/<token>/complete.json``; ``results.json`` is
-  accepted only if its SHA-256 equals the receipt's ``results_sha256``;
+- results objects are found from ``results/2026/<token>/complete.json`` and taken newest first by
+  storage time; each ``results.json`` is accepted only if its SHA-256 equals its receipt's
+  ``results_sha256``. Each results window (Week 14, Week 15, postseason) comes entirely from the
+  newest object in which that window's final-score capture completed, and carries that object's
+  ``as_of`` as ``scores_as_of``. Only a window with no completed capture in any object shows
+  ``outcome_capture_pending`` (from the newest object). Rows and metrics of one window never mix
+  two objects;
 - each weekly run used for a game is accepted only if its summary hashes to the value the results
   object recorded (Week 13: to the value pinned below), it is a finished, withheld run of the approved
   model for that week, and each file read from it matches the summary's ``artifact_sha256``;
@@ -205,8 +210,8 @@ def csv_rows(content):
     return list(csv.DictReader(io.StringIO(content.decode())))
 
 
-def newest_results(reader, model_reference):
-    """(results document, complete.json facts) of the newest completed results object."""
+def results_objects(reader, model_reference):
+    """Completed results objects, newest first by complete.json storage time, each read only when asked for."""
     found = []
     for key, stored_at in reader.list('results/2026/'):
         match = RESULTS_PATH.fullmatch(key)
@@ -214,7 +219,12 @@ def newest_results(reader, model_reference):
             found.append((instant(stored_at), match.group(1), key))
     if not found:
         raise DashboardError('No completed results object exists.')
-    _, token, key = max(found)
+    for _, token, key in sorted(found, reverse=True):
+        yield read_results(reader, token, key, model_reference)
+
+
+def read_results(reader, token, key, model_reference):
+    """One completed results object, accepted only if it hashes to its receipt's results_sha256."""
     complete = read_json(reader.get(key)[0])
     if (complete.get('state') != 'completed' or complete.get('results_token') != token
             or complete.get('schema_version') != 1 or complete.get('operational_forecast_approved') is not False):
@@ -228,7 +238,7 @@ def newest_results(reader, model_reference):
             or document.get('baseline_home_probability') != BASELINE_HOME_PROBABILITY
             or document.get('operational_forecast_approved') is not False or set(document.get('windows', {})) != set(RESULT_WINDOWS)):
         raise DashboardError('Results object does not match its receipt, the approved model or schema version 1.')
-    return document, complete
+    return document
 
 
 def model_evaluation(reader, model_reference):
@@ -399,17 +409,27 @@ def scores(labels, probabilities):
 
 def collect(reader, model_reference, week13_rows):
     """Read and verify everything the document needs. Returns plain data for build_document."""
-    results, complete = newest_results(reader, model_reference)
+    objects = results_objects(reader, model_reference)
+    newest = next(objects)
+    chosen, remaining = choose_windows(newest, objects)
     evaluation = model_evaluation(reader, model_reference)
-    if any(abs(evaluation['model'][k] - results['holdout'][k]) > 1e-12 for k in ('brier_score', 'log_loss')):
-        raise DashboardError('Results holdout differs from the approved model evaluation.')
-    recorded = {r['run_token']: r for r in results['forecast_runs']}
-    if len(recorded) != len(results['forecast_runs']):
-        raise DashboardError('Results object lists a forecasting run twice.')
-    needed = {g['forecast_run_token'] for g in results['games']} | {u['forecast_run_token'] for u in results['unscored']}
-    needed |= {e['run_token'] for e in results['excluded']}
-    if not needed <= set(recorded):
-        raise DashboardError('A game cites a forecasting run the results object does not list.')
+    recorded = {}
+    for window in RESULT_WINDOWS:
+        document = chosen[window]['results']
+        if any(abs(evaluation['model'][k] - document['holdout'][k]) > 1e-12 for k in ('brier_score', 'log_loss')):
+            raise DashboardError('Results holdout differs from the approved model evaluation.')
+        runs_listed = {r['run_token']: r for r in document['forecast_runs']}
+        if len(runs_listed) != len(document['forecast_runs']):
+            raise DashboardError('Results object lists a forecasting run twice.')
+        cited = {g['forecast_run_token'] for g in document['games'] if g['window'] == window}
+        cited |= {u['forecast_run_token'] for u in document['unscored'] if u['window'] == window}
+        cited |= {e['run_token'] for e in document['excluded'] if e['window'] == window}
+        if not cited <= set(runs_listed) or any(runs_listed[t]['window'] != window for t in cited):
+            raise DashboardError('A game cites a forecasting run the results object does not list for its window.')
+        for token in cited:
+            if recorded.setdefault(token, runs_listed[token]) != runs_listed[token]:
+                raise DashboardError('Two results objects record one forecasting run differently.')
+    needed = set(recorded)
     jobs = [(t, recorded[t]['window'], recorded[t]['summary_sha256'], recorded[t]['predictions_sha256']) for t in sorted(needed)]
     jobs += [(t, 'week13', sha, None) for t, sha in WEEK13_RUNS]
     with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
@@ -419,8 +439,33 @@ def collect(reader, model_reference, week13_rows):
         if run['stored_at'] != recorded[token]['predictions_stored_at']:
             raise DashboardError('Forecast storage time differs from the results object.')
     week13 = loaded[len(needed):]
-    return {'results': results, 'evaluation': evaluation, 'model_reference': model_reference, 'runs': runs,
-            'week13_runs': week13, 'week13_outcomes': week13_rows}
+    return {'results': newest, 'windows': chosen, 'evaluation': evaluation, 'model_reference': model_reference,
+            'runs': runs, 'week13_runs': week13, 'week13_outcomes': week13_rows}
+
+
+def capture_completed(document, window):
+    return (document['windows'][window].get('outcome_source') or {}).get('state') == 'completed'
+
+
+def choose_windows(newest, older):
+    """Per results window, the newest object whose final-score capture for that window completed.
+
+    older yields the remaining objects newest first and is read only while a window still lacks a
+    completed capture. A window with no completed capture anywhere uses the newest object (its games
+    then show outcome_capture_pending) and has no scores_as_of. Each window comes from exactly one object.
+    """
+    chosen = {w: {'results': newest, 'scores_as_of': newest['as_of']} for w in RESULT_WINDOWS if capture_completed(newest, w)}
+    remaining = [w for w in RESULT_WINDOWS if w not in chosen]
+    while remaining:
+        document = next(older, None)
+        if document is None:
+            break
+        for window in [w for w in remaining if capture_completed(document, w)]:
+            chosen[window] = {'results': document, 'scores_as_of': document['as_of']}
+            remaining.remove(window)
+    for window in remaining:
+        chosen[window] = {'results': newest, 'scores_as_of': None}
+    return chosen, remaining
 
 
 # ------------------------------------------------------------------------------------------ building
@@ -495,8 +540,8 @@ def week13_games(sources, generated_at):
 
 
 def result_games(sources, window, generated_at):
-    """Entries and scored (label, probability) pairs for one results window, from the results object."""
-    results, runs = sources['results'], sources['runs']
+    """Entries and scored (label, probability) pairs for one results window, all from its one chosen object."""
+    results, runs = sources['windows'][window]['results'], sources['runs']
     entries, pairs = [], []
     for game in (g for g in results['games'] if g['window'] == window):
         run = runs[game['forecast_run_token']]
@@ -549,8 +594,8 @@ def _metric(name, value):
     return value if name == 'correct' else round(value, 4)
 
 
-def _cross_check(results, window_pairs):
-    """The plain-Python metrics must equal the results job's own for every results window and in total."""
+def _cross_check(chosen, window_pairs):
+    """The plain-Python metrics must equal the results job's own for every window (and in total when one object serves all)."""
     def same(recorded, pairs):
         if recorded['matched'] != len(pairs):
             return False
@@ -563,9 +608,13 @@ def _cross_check(results, window_pairs):
             if ours['correct'] != theirs['correct_picks'] or any(abs(ours[k] - theirs[k]) > 1e-9 for k in ('accuracy', 'brier_score', 'log_loss')):
                 return False
         return True
-    combined = [p for w in RESULT_WINDOWS for p in window_pairs[w]]
-    if not all(same(results['windows'][w], window_pairs[w]) for w in RESULT_WINDOWS) or not same(results['cumulative'], combined):
+    if not all(same(chosen[w]['results']['windows'][w], window_pairs[w]) for w in RESULT_WINDOWS):
         raise DashboardError('Dashboard metrics differ from the results object.')
+    objects = {id(chosen[w]['results']) for w in RESULT_WINDOWS}
+    if len(objects) == 1:
+        combined = [p for w in RESULT_WINDOWS for p in window_pairs[w]]
+        if not same(chosen[RESULT_WINDOWS[0]]['results']['cumulative'], combined):
+            raise DashboardError('Dashboard metrics differ from the results object.')
 
 
 def _order(entry):
@@ -580,14 +629,18 @@ def build_document(sources, generated_at):
     for window in WINDOWS:
         if window == 'week13':
             entries, pairs = week13_games(sources, generated_at)
+            scores_as_of = max(row['observed_at'] for row in sources['week13_outcomes'])
         else:
             entries, pairs = result_games(sources, window, generated_at)
+            scores_as_of = sources['windows'][window]['scores_as_of']
+        scores_as_of = None if scores_as_of is None else utc_text(instant(scores_as_of))
         entries.sort(key=_order)
         label, week, season_type = WINDOW_INFO[window]
-        weeks.append({'window': window, 'label': label, 'season_type': season_type, 'week': week, 'games': entries})
+        weeks.append({'window': window, 'label': label, 'season_type': season_type, 'week': week,
+                      'scores_as_of': scores_as_of, 'games': entries})
         window_pairs[window] = pairs
-        window_summaries[window] = summary(entries, pairs)
-    _cross_check(results, window_pairs)
+        window_summaries[window] = dict(summary(entries, pairs), scores_as_of=scores_as_of)
+    _cross_check(sources['windows'], window_pairs)
     every = [e for w in weeks for e in w['games']]
     holdout = {'season': HOLDOUT_SEASON, 'games': evaluation['count'],
                'brier_score': round(evaluation['model']['brier_score'], 4), 'log_loss': round(evaluation['model']['log_loss'], 4),

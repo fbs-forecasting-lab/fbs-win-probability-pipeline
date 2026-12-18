@@ -121,10 +121,13 @@ class World:
                      'reasons': sorted(reasons)} for g, reasons in rejected]
         return rows, meta, excluded
 
-    def results_object(self, token, forecasts, outcomes, runs, excluded, as_of=AS_OF, stored_at='2026-12-19T13:01:00Z'):
+    def results_object(self, token, forecasts, outcomes, runs, excluded, as_of=AS_OF, stored_at='2026-12-19T13:01:00Z',
+                       failed=()):
         holdout = {k: EVALUATION['model'][k] for k in ('brier_score', 'log_loss')}
-        scored = results.score(forecasts, outcomes, as_of, holdout)
-        sources = {w: {'capture_token': 'fbs-results-2026-x', 'state': 'completed'} for w in results.WINDOWS}
+        outcomes = {w: rows for w, rows in outcomes.items() if w not in failed}
+        scored = results.score(forecasts, outcomes, as_of, holdout, pending_windows=tuple(failed))
+        sources = {w: {'capture_token': 'fbs-results-2026-x', 'state': 'failed' if w in failed else 'completed'}
+                   for w in results.WINDOWS}
         document = results.document(token, as_of, self.reference, holdout, scored, sources, runs, excluded)
         document['alert_references'] = []
         content = encode(document)
@@ -138,8 +141,12 @@ class World:
         return document
 
 
-def build_world():
-    """A season in miniature that exercises every status and several reasons."""
+def build_world(newest_failed=(), older_failed=(), include_newest=True):
+    """A season in miniature that exercises every status and several reasons.
+
+    newest_failed / older_failed name results windows whose final-score capture failed in the newest
+    (Dec 19) or the older (Dec 18) results object; include_newest=False leaves only the older one.
+    """
     world = World()
     world.model()
     # Week 13: two runs; each game takes its latest forecast stored before kickoff.
@@ -175,11 +182,14 @@ def build_world():
                 'week15': [outcome(g15, 15, 0, 0, observed, completed=False)],
                 'postseason': [outcome(p1, 1, 0, 0, observed, completed=False), outcome(p2, 1, 24, 27, observed)]}
     # An older results object and a newer, unfinished one (claim only) must both be ignored.
-    earlier = [dict(o, observed_at='2026-12-18T12:59:00Z') for o in outcomes['week14']]
+    # The older object saw only the first Week 14 game final: the second shows no final record there.
+    earlier = [dict(outcomes['week14'][0], observed_at='2026-12-18T12:59:00Z')]
     world.results_object('fbs-results-2026-20261218', r14, {'week14': earlier}, [m14], e14,
-                         as_of='2026-12-18T13:00:00Z', stored_at='2026-12-18T13:01:00Z')
+                         as_of='2026-12-18T13:00:00Z', stored_at='2026-12-18T13:01:00Z', failed=older_failed)
     world.put('results/2026/fbs-results-2026-20261220/claim.json', encode({'as_of': 'later'}), '2026-12-20T13:00:00Z')
-    world.results_object('fbs-results-2026-20261219', r14 + r15 + rp, outcomes, [m14, m15, mp], e14 + ep)
+    if include_newest:
+        world.results_object('fbs-results-2026-20261219', r14 + r15 + rp, outcomes, [m14, m15, mp], e14 + ep,
+                             failed=newest_failed)
     return world, pins, week13
 
 
@@ -219,10 +229,12 @@ class DocumentTests(Fixture):
         self.assertEqual(model['baseline']['holdout'], {'brier_score': 0.2416, 'log_loss': 0.6763, 'accuracy': 0.5919})
         self.assertEqual([w['window'] for w in document['weeks']], ['week13', 'week14', 'week15', 'postseason'])
         self.assertEqual(set(document['season_summary']['windows']), set(public_dashboard.WINDOWS))
-        for scope in [document['season_summary']['overall'], *document['season_summary']['windows'].values()]:
-            self.assertEqual(set(scope), SUMMARY_KEYS)
+        self.assertEqual(set(document['season_summary']['overall']), SUMMARY_KEYS)
+        for scope in document['season_summary']['windows'].values():
+            self.assertEqual(set(scope), SUMMARY_KEYS | {'scores_as_of'})
         for week in document['weeks']:
-            self.assertEqual(set(week), {'window', 'label', 'season_type', 'week', 'games'})
+            self.assertEqual(set(week), {'window', 'label', 'season_type', 'week', 'scores_as_of', 'games'})
+            self.assertEqual(week['scores_as_of'], document['season_summary']['windows'][week['window']]['scores_as_of'])
             kickoffs = [g['kickoff'] for g in week['games']]
             self.assertEqual(kickoffs, sorted(kickoffs))
             for game in week['games']:
@@ -271,6 +283,53 @@ class DocumentTests(Fixture):
     def test_newest_completed_results_object_is_used(self):
         document = self.document()
         self.assertEqual(document['data_as_of'], AS_OF)  # not the older 20261218 object or the claim-only 20261220
+        self.assertEqual([w['scores_as_of'] for w in document['weeks']], ['2026-11-30T14:18:17Z', AS_OF, AS_OF, AS_OF])
+
+    def test_window_whose_newest_capture_failed_falls_back_to_the_last_completed_capture(self):
+        document = self.document(world=build_world(newest_failed=('week14',))[0])
+        self.assertEqual(document['data_as_of'], AS_OF)
+        self.assertEqual([w['scores_as_of'] for w in document['weeks']],
+                         ['2026-11-30T14:18:17Z', '2026-12-18T13:00:00Z', AS_OF, AS_OF])
+        w14 = {g['home_team']: g for g in self.games(document, 'week14')}
+        self.assertEqual((w14['Home D']['status'], w14['Home D']['correct']), ('scored', True))
+        self.assertEqual(w14['Home E']['reason_codes'], ['no_final_record'])  # what the Dec 18 object recorded
+        self.assertEqual(w14['Home F']['reason_codes'], ['missing_away_history'])
+        self.assertNotIn('outcome_capture_pending', json.dumps(document))
+        windows = document['season_summary']['windows']
+        self.assertEqual((windows['week14']['scores_as_of'], windows['week14']['scored'], windows['week14']['correct']),
+                         ('2026-12-18T13:00:00Z', 1, 1))
+        self.assertEqual((windows['postseason']['scored'], windows['postseason']['upcoming']), (1, 1))  # still the newest
+
+    def test_window_with_no_completed_capture_anywhere_shows_pending(self):
+        document = self.document(world=build_world(newest_failed=('week14',), older_failed=('week14',))[0])
+        week = next(w for w in document['weeks'] if w['window'] == 'week14')
+        self.assertIsNone(week['scores_as_of'])
+        w14 = {g['home_team']: g for g in week['games']}
+        for home in ('Home D', 'Home E'):
+            self.assertEqual((w14[home]['status'], w14[home]['reason_codes']), ('unscored', ['outcome_capture_pending']))
+            self.assertEqual(w14[home]['reason'], public_dashboard.RESULT_REASONS['outcome_capture_pending'])
+            self.assertIsNotNone(w14[home]['home_win_probability'])
+        self.assertEqual(w14['Home F']['reason_codes'], ['missing_away_history'])
+        summary = document['season_summary']['windows']['week14']
+        self.assertEqual((summary['scored'], summary['brier_score'], summary['scores_as_of']), (0, None, None))
+        self.assertEqual(document['season_summary']['windows']['week15']['scores_as_of'], AS_OF)
+
+    def test_fallback_never_mixes_two_results_objects_within_one_window(self):
+        fallback = self.document(world=build_world(newest_failed=('week14',))[0])
+        older_only = self.document(world=build_world(include_newest=False)[0])
+        newest = self.document()
+        pick = lambda document: next(w for w in document['weeks'] if w['window'] == 'week14')
+        self.assertEqual(pick(fallback), pick(older_only))
+        self.assertEqual(fallback['season_summary']['windows']['week14'], older_only['season_summary']['windows']['week14'])
+        self.assertNotEqual(pick(fallback)['games'], pick(newest)['games'])  # the two objects really differ for Week 14
+        # Rows the newest object recorded for Week 14 (its swapped matchup) never leak into the fallback window.
+        self.assertNotIn('matchup_mismatch', json.dumps(pick(fallback)))
+        # The fallback object is verified like the newest one: altered bytes fail its receipt hash.
+        world = build_world(newest_failed=('week14',))[0]
+        key = 'results/2026/fbs-results-2026-20261218/results.json'
+        world.objects[key] = (world.objects[key][0].replace(b'"correct":true', b'"correct":false', 1), world.objects[key][1])
+        with self.assertRaises(DashboardError):
+            self.document(world=world)
 
     def test_forbidden_keys_are_absent(self):
         document = self.document()
@@ -410,12 +469,13 @@ class LeakScanTests(Fixture):
             public_dashboard.render(dict(document, notes=['from ' + BUCKET]), private_values=(BUCKET, PREFIX))
 
     def test_saved_preview_passes_the_scan_when_present(self):
-        preview = ROOT / 'data/processed/public-api-offline/dashboard-preview.json'
-        if not preview.exists():
+        previews = sorted((ROOT / 'data/processed/public-api-offline').glob('**/dashboard-preview.json'))
+        if not previews:
             self.skipTest('no local preview')
-        text = preview.read_text()
-        self.assertEqual(public_dashboard.leak_findings(text, self.local_private_values()), [], 'values not shown')
-        self.assertEqual(public_dashboard.forbidden_keys(json.loads(text)), [])
+        for preview in previews:
+            text = preview.read_text()
+            self.assertEqual(public_dashboard.leak_findings(text, self.local_private_values()), [], 'values not shown')
+            self.assertEqual(public_dashboard.forbidden_keys(json.loads(text)), [])
 
 
 class FakeBody(io.BytesIO):
@@ -601,6 +661,11 @@ class PackagingTests(unittest.TestCase):
         self.refuses(lambda t: function(t)['RuntimeManagementConfig'].update(RuntimeVersionArn='arn:aws:lambda:us-east-1::runtime:' + 'f' * 64))
         self.refuses(lambda t: function(t).update(ReservedConcurrentExecutions=10))
         self.refuses(lambda t: function(t).update(Timeout=900))
+        self.refuses(lambda t: function(t).update(Timeout=10))
+        integration = lambda t: next(r['Properties'] for r in t['Resources'].values()
+                                     if r['Type'] == 'AWS::ApiGatewayV2::Integration')
+        self.refuses(lambda t: integration(t).update(TimeoutInMillis=12000))
+        self.refuses(lambda t: integration(t).update(TimeoutInMillis=31000))
         self.refuses(lambda t: function(t)['Environment']['Variables'].update(CFBD_SECRET_ARN='x'))
         self.refuses(lambda t: t['Resources']['ErrorsAlarm']['Properties'].update(AlarmActions=[]))
 
