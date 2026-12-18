@@ -1140,7 +1140,9 @@ Ten resources, none of which touch an existing stack:
   wildcard), with methods GET and OPTIONS and no credentials.
 - **Function** `fbs-public-api`: python3.14, Manual runtime pin on `python:3.14.mainline.v118`
   (the same `RuntimeVersionArn` as the monitoring and results functions), reserved concurrency 2,
-  timeout 10 s, 256 MB. Its environment holds only the bucket, prefix and approved model reference.
+  timeout 20 s, 256 MB. The API integration waits 22 s, so the function's own timeout always comes
+  first (HTTP APIs allow at most 30 s). Its environment holds only the bucket, prefix and approved
+  model reference.
 - **Role** `fbs-public-api-execution`:
   - `s3:GetObject` on `results/2026/*/complete.json` and `results/2026/*/results.json`;
   - `s3:GetObject` on `weekly/runs/*/complete.json`, `inference/predictions.csv`,
@@ -1163,19 +1165,20 @@ bundle bytes.
 
 ### Offline evidence (December 18, 2026)
 
-- Tests: 529 before, 559 after (30 new; all pass).
-- Package (`package-v2/`): 15,710 bytes, SHA-256
-  `fa7a86e996e955d045adbf2b37018ad08382ba55ac43dc7aade9924e32e0488d`, no vendored dependencies (uses
-  the runtime's boto3). The rebuild is byte-identical.
-- Preview from live objects (read-only, newest results `fbs-results-2026-20261218`, as of
-  2026-12-18T13:01:38Z): 120 games, 113 forecasts, 67 scored, 43 correct, 18 unscored, 35 upcoming.
-  Season Brier 0.2234 against the baseline's 0.2482. Week 13 equals the results job's own code and the
-  recorded group C (43 of 66, Brier 0.2229). Leak scan and forbidden-key check clean. Week 14 shows
-  10 unscored (`outcome_capture_pending`) because that morning's Week 14 final-score capture
-  failed; the next daily run retries it.
+- Tests: 529 before, 562 after (33 new; all pass).
+- Package (`package-v3/`, with the per-week fallback and the 20 s timeout): 16,568 bytes, SHA-256
+  `e4395604af77be65839697b116892e2bb1686bed71fc97e32cbbd1ecfe0f41ba`, no vendored dependencies
+  (uses the runtime's boto3). The rebuild is byte-identical. `package/` and `package-v2/` are
+  superseded.
+- Preview from live objects (`preview-v2/`, read-only; newest results `fbs-results-2026-20261218`,
+  as of 2026-12-18T13:01:38Z): 120 games, 113 forecasts, 75 scored, 46 correct, 11 unscored,
+  34 upcoming. Season Brier 0.2310 against the baseline's 0.2469. Week 13 equals the results job's
+  own code and the recorded group C (43 of 66, Brier 0.2229). That morning's Week 14 capture failed,
+  so Week 14 falls back to `fbs-results-2026-20261217-verify1` (scores as of 2026-12-18T01:26:50Z):
+  8 of 9 forecasts scored, 3 correct. Leak scan and forbidden-key check clean.
 - A cold build from the extracted ZIP took 5.4 s from a home connection (about 0.34 s per S3
-  request, with runs read in parallel). Inside us-east-1 it should be well under the 10 s timeout;
-  step 5 below confirms it.
+  request, with runs read in parallel); a fallback week adds one more results object. Inside
+  us-east-1 it should be well under the 20 s timeout; step 5 below confirms it.
 
 ### Deploy plan
 
@@ -1228,8 +1231,8 @@ independent: no existing stack, schedule or function changes.
      -H 'Access-Control-Request-Method: GET'` returns `access-control-allow-origin:
      https://hamptonabbott.com`. The same request with `Origin: https://example.com` returns no
      allow-origin header.
-   - In `/aws/lambda/fbs-public-api`, read the first `REPORT` line: `Duration` well under 10,000 ms
-     and `INIT_START` on `python:3.14.mainline.v118`. Confirm there is no `dashboard_build_failed`
+   - In `/aws/lambda/fbs-public-api`, read the first `REPORT` line: `Duration` well under the 20,000 ms timeout
+     and `INIT_START` on `python:3.14.mainline.v118`. Check each week's `scores_as_of`. Confirm there is no `dashboard_build_failed`
      line.
 6. **Alarm check.**
    - `fbs-public-api-errors` exists with actions enabled, AlarmActions and OKActions equal to the

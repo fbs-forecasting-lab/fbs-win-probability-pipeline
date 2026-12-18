@@ -14,7 +14,7 @@ see [Public dashboard API (planned deploy)](weekly-cloud-runbook.md#public-dashb
 | CORS | `GET` and `OPTIONS` from `https://hamptonabbott.com` and `https://www.hamptonabbott.com` (stack parameter `AllowedOrigins`) |
 | Rate limit | Stage throttling: burst 10, steady 5 requests per second; excess gets HTTP 429 |
 | Errors | `503` with `{"error": "temporarily_unavailable", "message": "..."}` and `Cache-Control: no-store`. No internal details are ever returned |
-| Freshness | Results refresh daily after the 08:00 ET results job; `stale` is `true` when the newest results are more than 2 days old |
+| Freshness | Results refresh daily after the 08:00 ET results job; each week carries its own `scores_as_of`; `stale` is `true` when the newest results are more than 2 days old |
 
 A page should fetch once, show `attribution` and `disclaimer` next to the data, and show a notice
 when `stale` is `true`.
@@ -29,10 +29,14 @@ const dashboard = await response.json();
 
 The function reads only our own stored, hash-verified objects; it never calls CFBD.
 
-- **Results (Week 14 to the postseason).** The newest results object written by the daily results
-  job (`results.json`, accepted only if its SHA-256 equals its receipt). Each game's forecast,
-  teams and neutral-site flag come from the weekly run the results object cites, checked against
-  the hashes it recorded.
+- **Results (Week 14 to the postseason).** Results objects written by the daily results job
+  (`results.json`, accepted only if its SHA-256 equals its receipt), newest first. **Each week comes
+  entirely from the newest results object whose final-score capture for that week completed.** If
+  the newest run's capture for a week failed, that week falls back to the last completed capture
+  and its `scores_as_of` says when those scores were read. A week shows `outcome_capture_pending`
+  only when no completed capture for it exists in any results object. Games, reasons and metrics of
+  one week never mix two results objects. Each game's forecast, teams and neutral-site flag come
+  from the weekly run that week's results object cites, checked against the hashes it recorded.
 - **Week 13.** Week 13 predates the results job. Its forecasts come from the three stored Week 13
   runs (November 20, 21 and 23), pinned by summary hash. Each game takes its **latest forecast
   stored before kickoff**, the same rule the results job uses, which gives 67 games (group C in
@@ -58,7 +62,7 @@ differ.
 | --- | --- | --- |
 | `schema_version` | integer | `1`. A breaking change gets a new version |
 | `generated_at` | string, UTC `YYYY-MM-DDTHH:MM:SSZ` | When this document was built |
-| `data_as_of` | string, UTC | Observation time of the newest results object: every final score was read at or before it |
+| `data_as_of` | string, UTC | Observation time of the newest results object: every final score was read at or before it. A week that fell back to an older capture has an earlier `scores_as_of` |
 | `stale` | boolean | `true` when `generated_at` is more than 2 days after `data_as_of` |
 | `season` | integer | `2026` |
 | `attribution` | string | `Data provided by CollegeFootballData.com.` Show it with the data |
@@ -94,6 +98,10 @@ differ.
 | `log_loss` | number or null | Mean negative log-likelihood (lower is better) |
 | `baseline` | object or null | `correct`, `accuracy`, `brier_score` and `log_loss` of the constant baseline on the same scored games |
 
+Each `season_summary.windows.*` entry also has `scores_as_of` (string, UTC, or null), the same value
+as that week's `weeks[].scores_as_of`; `overall` does not. The season totals add up the weeks, so when
+a week has fallen back, they combine captures read at different times.
+
 The metrics are `null` until at least one game is scored. They are rounded to 4 decimals, and
 probabilities to 3. Unscored games are never counted as errors.
 
@@ -104,6 +112,7 @@ probabilities to 3. Unscored games are never counted as errors.
 | `window` | string | `week13`, `week14`, `week15` or `postseason` |
 | `label` | string | Display name, such as `Week 13` or `Postseason (bowls and playoff)` |
 | `season_type` | string | `regular` or `postseason` |
+| `scores_as_of` | string, UTC, or null | When this week's final scores were read: the Week 13 capture time, or the `as_of` of the results object this week came from. `null` when no completed capture exists for the week yet (its games show `outcome_capture_pending`). Show it as "Scores as of …" |
 | `week` | integer | CFBD week number (`1` for the whole postseason) |
 | `games` | array | Games ordered by kickoff, then home team |
 
@@ -147,7 +156,7 @@ From the results job (the game had a forecast):
 | `tied_score` | The game ended in a tie, which a win probability cannot score. |
 | `ambiguous_simultaneous_forecasts` | Two different forecasts were stored at the same moment, so neither is used. (Probability `null`.) |
 | `forecast_stored_after_kickoff` | The forecast was stored after kickoff, so it does not count as a live forecast. (Probability `null`.) |
-| `outcome_capture_pending` | Final scores for this week were not collected on the latest daily run; the next run tries again. |
+| `outcome_capture_pending` | Final scores for this week were not collected on the latest daily run; the next run tries again. (Shown only when no earlier run collected them either.) |
 
 From the weekly runs (the game was rejected before forecasting; probability `null`):
 
