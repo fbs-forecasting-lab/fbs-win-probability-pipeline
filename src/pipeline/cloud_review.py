@@ -29,7 +29,7 @@ def review_run(event, store, approved_reviewer):
         old = previous['action'] if previous else None
         allowed = {None:('acknowledged',),'acknowledged':('investigating',),'investigating':('closed',),'closed':()}
         if request['action'] not in allowed[old]: raise ContractError('Invalid review transition; acknowledgment is not disposition or approval.')
-        if request['action']=='closed' and request['reason'] not in ('confirmed_issue','false_positive','expected_withholding','followup_needed'):
+        if request['action']=='closed' and request['reason'] not in ('confirmed_issue','false_positive','expected_withholding','followup_needed','expected_change'):
             raise ContractError('Closing a review requires an explicit disposition reason.')
         from datetime import datetime
         instant = datetime.fromisoformat

@@ -95,7 +95,7 @@ def validate_review(event):
         raise ContractError('Unknown review action; no training or forecast approval action exists.')
     if not isinstance(event['reviewer'], str) or not 2 <= len(event['reviewer']) <= 120 or any(ord(c)<32 for c in event['reviewer']):
         raise ContractError('An explicit reviewer identity is required.')
-    if event['reason'] not in ('investigation_requested', 'evidence_checked', 'followup_needed', 'expected_withholding', 'confirmed_issue', 'false_positive'):
+    if event['reason'] not in ('investigation_requested', 'evidence_checked', 'followup_needed', 'expected_withholding', 'confirmed_issue', 'false_positive', 'expected_change'):
         raise ContractError('Select a structured investigation/disposition reason.')
     if not isinstance(event['evidence_hashes'], list) or not 1 <= len(event['evidence_hashes']) <= 20:
         raise ContractError('Record one to twenty private evidence hashes.')

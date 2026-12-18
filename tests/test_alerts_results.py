@@ -329,7 +329,7 @@ class ReviewedWarningTests(MonitoringTriggerTests):
                 'decision': 'Expected. No retraining.', 'investigate_if': 'A performance alert or any new warning appears.',
                 'expires_at': expires}
 
-    def close(self, code, note, *, reason='false_positive', simulated=False, steps=3, alert_severity='warning'):
+    def close(self, code, note, *, reason='expected_change', simulated=False, steps=3, alert_severity='warning'):
         """Record a genuine alert of code and walk it through the review function; return the last reference."""
         from src.pipeline import cloud_review
         from src.pipeline.monitor_storage import alert
@@ -443,9 +443,12 @@ class ReviewedWarningTests(MonitoringTriggerTests):
         self.assertTrue({HOME, WIN_PCT} <= self.emailed())
         self.assertEqual(self.report()['reviewed_warnings'][0]['state'], 'expired')
 
-    def test_reviews_that_are_not_closed_false_positive_or_genuine_cover_nothing(self):
+    def test_reviews_that_are_not_closed_expected_change_or_genuine_cover_nothing(self):
         for close, reason in (({'steps': 2}, 'review_not_approved'),
+                              ({'reason': 'false_positive'}, 'review_not_approved'),
                               ({'reason': 'expected_withholding'}, 'review_not_approved'),
+                              ({'reason': 'confirmed_issue'}, 'review_not_approved'),
+                              ({'reason': 'followup_needed'}, 'review_not_approved'),
                               ({'simulated': True}, 'review_not_approved')):
             with self.subTest(close=close):
                 reviewed, _ = self.configured(note=self.note(), **close)

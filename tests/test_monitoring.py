@@ -177,6 +177,22 @@ class CloudMonitoringTests(unittest.TestCase):
         closed=cloud_review.review_run(dict(next_event,transition_token='review-token-04',previous_sequence=2,previous_sha256=investigated['sha256'],action='closed',timestamp='2026-11-20T22:02:00Z',reason='expected_withholding'),self.store,'Fictional Reviewer')
         self.assertEqual(closed['state'],'completed',closed)
 
+    def test_expected_change_closes_a_review_without_any_approval(self):
+        a=alert(self.store,{'synthetic':'expected'},'synthetic_drift','warning','Review.',simulated=True)
+        steps=[('acknowledged','investigation_requested'),('investigating','evidence_checked'),('closed','expected_change')]
+        previous=None
+        for sequence,(action,reason) in enumerate(steps,start=1):
+            event=dict(self.review_event(a),transition_token=f'review-expected-{sequence:02d}',previous_sequence=sequence-1,
+                       previous_sha256=previous and previous['sha256'],action=action,reason=reason,
+                       timestamp=f'2026-11-20T22:0{sequence}:00Z')
+            previous=cloud_review.review_run(event,self.store,'Fictional Reviewer')
+            self.assertEqual(previous['state'],'completed',previous)
+        self.assertEqual((previous['action'],previous['reason']),('closed','expected_change'))
+        self.assertFalse(previous['retraining_authorized']);self.assertFalse(previous['operational_publication_authorized'])
+        for reason in ('expected-change','Expected_change','expected'):
+            with self.assertRaisesRegex(contract.ContractError,'structured'):
+                contract.validate_review(dict(self.review_event(a),reason=reason))
+
     def test_review_identity_invalid_transition_and_handler_errors(self):
         a=alert(self.store,{},'synthetic','warning','Review.',simulated=True);event=self.review_event(a)
         self.assertEqual(cloud_review.review_run(event,self.store,'Another Reviewer')['state'],'failed')

@@ -116,7 +116,8 @@ def reviewed_warnings(store, configured, as_of):
     configured is the REVIEWED_WARNINGS JSON: a list of {"note": {...}, "closing_reviews": [{alert_id, sequence,
     sha256}]}. The review ID is the SHA-256 of the canonical note. A note covers its codes only while as_of is
     before expires_at and only when, for every code, a recorded review with that exact hash closed a genuine
-    warning alert of that code with reason false_positive and listed the review ID among its evidence hashes.
+    warning alert of that code with reason expected_change (a genuine change, explained, no action needed) and
+    listed the review ID among its evidence hashes. Any other closing reason, false_positive included, covers nothing.
     Only distribution_change_* codes can be covered. Anything that does not verify covers nothing, so the
     warning is emailed as before; the summary says why.
     """
@@ -148,7 +149,7 @@ def reviewed_warnings(store, configured, as_of):
                 base=store.prefix+'/monitoring/alerts/'+ref['alert_id']
                 review=json.loads(verified_object(store,base+'/reviews/'+str(ref['sequence']).zfill(3)+'.json',ref['sha256']))
                 if (review.get('alert_id')!=ref['alert_id'] or review.get('sequence')!=ref['sequence'] or review.get('action')!='closed'
-                        or review.get('reason')!='false_positive' or review.get('simulation') is not False
+                        or review.get('reason')!='expected_change' or review.get('simulation') is not False
                         or review_id not in review.get('evidence_hashes',[])):raise ContractError('review_not_approved')
                 original=json.loads(store._get(base+'/alert.json'))
                 if (not isinstance(original,dict) or original.get('alert_id')!=ref['alert_id']
