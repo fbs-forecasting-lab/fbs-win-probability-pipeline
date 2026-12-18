@@ -302,6 +302,199 @@ class MonitoringTriggerTests(unittest.TestCase):
                     cloud_monitoring.handler(bad, None)
 
 
+HOME, WIN_PCT = 'distribution_change_home_field', 'distribution_change_prior_win_pct_diff'
+
+
+def drifted(training, scoring):
+    """The December 17 shape: both bowl-season features moved past the policy limits."""
+    feature = {'reference_n': 2194, 'scoring_n': 36, 'state': 'measured'}
+    return {'state': 'measured', 'minimum_rows': 30, 'interpretation': 'Investigation heuristics only.', 'features': {
+        'prior_win_pct_diff': dict(feature, kind='numeric', psi=0.34, changed=True, reference_mean=0.02, scoring_mean=-0.05),
+        'prior_avg_margin_diff': dict(feature, kind='numeric', psi=0.18, changed=False, reference_mean=1.2, scoring_mean=-2.6),
+        'home_field': dict(feature, kind='binary', rate_difference=0.83, changed=True, reference_mean=0.97, scoring_mean=0.14,
+                           reference_counts=[75, 2119], scoring_counts=[31, 5])}}
+
+
+class ReviewedWarningTests(MonitoringTriggerTests):
+    """Warnings covered by an approved, unexpired review are recorded and listed but not emailed."""
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(cloud_monitoring.metrics, 'distributions', side_effect=drifted))
+        self.describe('SUCCEEDED')
+
+    def note(self, codes=(HOME, WIN_PCT), expires='2026-09-30T00:00:00Z', severity='warning'):
+        return {'schema_version': 1, 'kind': 'reviewed_warning_note', 'covered_codes': list(codes),
+                'maximum_severity': severity, 'source_report_sha256': 'ab' * 32, 'alert_ids': [],
+                'observed': {}, 'explanation': 'Bowls are mostly neutral-site and pair similar records.',
+                'decision': 'Expected. No retraining.', 'investigate_if': 'A performance alert or any new warning appears.',
+                'expires_at': expires}
+
+    def close(self, code, note, *, reason='false_positive', simulated=False, steps=3, alert_severity='warning'):
+        """Record a genuine alert of code and walk it through the review function; return the last reference."""
+        from src.pipeline import cloud_review
+        from src.pipeline.monitor_storage import alert
+        previous, review_id = None, digest(encode(note))
+        evidence = {'reviewed': code, 'note': review_id, 'reason': reason, 'simulated': simulated, 'steps': steps}
+        source = alert(self.store, evidence, code, alert_severity, 'Review.', simulated=simulated)
+        plan = [('acknowledged', 'investigation_requested'), ('investigating', 'evidence_checked'), ('closed', reason)]
+        for sequence, (action, why) in enumerate(plan[:steps], start=1):
+            event = {'operation': 'review', 'schema_version': 1, 'transition_token': f'review-{source["alert_id"][:8]}-{sequence:02d}',
+                     'alert_id': source['alert_id'], 'alert_sha256': source['sha256'], 'previous_sequence': sequence - 1,
+                     'previous_sha256': previous and previous['sha256'], 'action': action, 'reviewer': 'Fictional Reviewer',
+                     'timestamp': f'2026-08-31T1{sequence}:00:00Z', 'reason': why,
+                     'evidence_hashes': [source['sha256'], review_id], 'simulation': simulated}
+            previous = cloud_review.review_run(event, self.store, 'Fictional Reviewer')
+            self.assertEqual(previous['state'], 'completed', previous)
+        return {'alert_id': source['alert_id'], 'sequence': steps, 'sha256': previous['sha256']}
+
+    def configured(self, note=None, codes=(HOME, WIN_PCT), **close):
+        note = note or self.note(codes)
+        return json.dumps([{'note': note, 'closing_reviews': [self.close(c, note, **close) for c in codes]}]), digest(encode(note))
+
+    def run_after(self, reviewed):
+        self.sent.clear()
+        return cloud_monitoring.after_run(self.arn, self.store, self.states, self.machine,
+                                          self.fixture.event['model_reference'], self.send, reviewed)
+
+    def report(self):
+        return json.loads(self.client.objects[next(k for k in self.client.objects if k.endswith('/report.json'))])
+
+    def emailed(self):
+        return {code for _, code, _ in self.sent}
+
+    def test_covered_warnings_are_listed_as_suppressed_with_the_review_id_and_not_emailed(self):
+        reviewed, review_id = self.configured()
+        result = self.run_after(reviewed)
+        notices = {n['code']: n for n in result['notices']}
+        for code in (HOME, WIN_PCT):
+            self.assertEqual((notices[code]['notice'], notices[code]['review_id']), ('suppressed', review_id))
+            self.assertNotIn(code, self.emailed())
+        report = self.report()
+        listed = {a['code']: a for a in report['alerts']}
+        self.assertEqual({listed[c].get('notice') for c in (HOME, WIN_PCT)}, {'suppressed'})
+        self.assertEqual({listed[c]['review_id'] for c in (HOME, WIN_PCT)}, {review_id})
+        self.assertEqual(report['reviewed_warnings'], [{'review_id': review_id, 'state': 'active',
+                         'covered_codes': [HOME, WIN_PCT], 'expires_at': '2026-09-30T00:00:00Z'}])
+        # The alert records themselves are unchanged and still reviewable.
+        for code in (HOME, WIN_PCT):
+            record = json.loads(self.client.objects[listed[code]['key']])
+            self.assertEqual((record['code'], record['severity']), (code, 'warning'))
+            self.assertNotIn('notice', record)
+            self.assertFalse(any(k.endswith(listed[code]['alert_id'] + '/notice.json') for k in self.client.objects))
+
+    def test_without_configuration_every_warning_is_emailed_as_before(self):
+        result = self.run_after('[]')
+        self.assertTrue({HOME, WIN_PCT} <= self.emailed())
+        self.assertFalse(any(n['notice'] == 'suppressed' for n in result['notices']))
+        self.assertEqual(self.report()['reviewed_warnings'], [])
+
+    def test_a_code_the_review_does_not_cover_is_still_emailed(self):
+        reviewed, review_id = self.configured(codes=(HOME,))
+        result = self.run_after(reviewed)
+        self.assertIn(WIN_PCT, self.emailed())
+        self.assertNotIn(HOME, self.emailed())
+        self.assertEqual({n['code']: n['notice'] for n in result['notices']}[WIN_PCT], 'sent')
+
+    def test_a_covered_code_at_a_higher_severity_is_still_emailed(self):
+        reviewed, _ = self.configured()
+        escalated = {'code': HOME, 'severity': 'critical', 'count': 36}
+        original = cloud_monitoring.metrics.quality
+        def quality(*args):
+            result = original(*args)
+            return dict(result, issues=list(result['issues']) + [escalated])
+        with patch.object(cloud_monitoring.metrics, 'quality', side_effect=quality):
+            result = self.run_after(reviewed)
+        self.assertIn((HOME, 'critical'), {(n['code'], n['severity']) for n in result['notices'] if n['notice'] == 'sent'})
+        self.assertIn(('weekly-test-01', HOME, 'critical'), self.sent)
+        self.assertIn((HOME, 'warning', 'suppressed'), {(n['code'], n['severity'], n['notice']) for n in result['notices']})
+
+    def test_performance_quality_and_results_codes_can_never_be_covered(self):
+        for code in ('performance_change_window_0', 'results_performance_change_postseason', 'exclusion_rate',
+                     'invalid_probabilities', 'monitoring_processing_failure', 'orchestration_failure'):
+            with self.subTest(code=code):
+                covered, summary = cloud_monitoring.reviewed_warnings(
+                    self.store, json.dumps([{'note': self.note((code,)), 'closing_reviews': []}]), '2026-08-31T20:00:00Z')
+                self.assertEqual((covered, summary[0]['state'], summary[0]['reason']), ({}, 'invalid', 'unsupported_codes'))
+        covered, summary = cloud_monitoring.reviewed_warnings(
+            self.store, json.dumps([{'note': self.note(severity='critical'), 'closing_reviews': []}]), '2026-08-31T20:00:00Z')
+        self.assertEqual((covered, summary[0]['reason']), ({}, 'unsupported_severity'))
+
+    def test_quality_and_performance_alerts_in_a_run_are_still_emailed(self):
+        reviewed, _ = self.configured()
+        extra = [{'code': 'exclusion_rate', 'severity': 'warning', 'count': 9},
+                 {'code': 'invalid_probabilities', 'severity': 'critical', 'count': 1}]
+        original = cloud_monitoring.metrics.quality
+        with patch.object(cloud_monitoring.metrics, 'quality', side_effect=lambda *a: dict(original(*a), issues=list(original(*a)['issues']) + extra)):
+            result = self.run_after(reviewed)
+        self.assertTrue({'exclusion_rate', 'invalid_probabilities'} <= self.emailed())
+        sent = {n['code'] for n in result['notices'] if n['notice'] == 'sent'}
+        self.assertTrue({'exclusion_rate', 'invalid_probabilities'} <= sent)
+
+    def test_pipeline_failures_are_still_emailed(self):
+        reviewed, _ = self.configured()
+        self.describe('FAILED')
+        result = self.run_after(reviewed)
+        self.assertEqual(self.sent, [('weekly-test-01', 'orchestration_failure', 'critical')])
+        self.assertEqual([n['notice'] for n in result['notices']], ['sent'])
+
+    def test_an_expired_review_covers_nothing(self):
+        reviewed, review_id = self.configured(note=self.note(expires='2026-08-31T20:00:00Z'))
+        self.run_after(reviewed)
+        self.assertTrue({HOME, WIN_PCT} <= self.emailed())
+        self.assertEqual(self.report()['reviewed_warnings'][0]['state'], 'expired')
+
+    def test_reviews_that_are_not_closed_false_positive_or_genuine_cover_nothing(self):
+        for close, reason in (({'steps': 2}, 'review_not_approved'),
+                              ({'reason': 'expected_withholding'}, 'review_not_approved'),
+                              ({'simulated': True}, 'review_not_approved')):
+            with self.subTest(close=close):
+                reviewed, _ = self.configured(note=self.note(), **close)
+                covered, summary = cloud_monitoring.reviewed_warnings(self.store, reviewed, '2026-08-31T20:00:00Z')
+                self.assertEqual((covered, summary[0]['state'], summary[0]['reason']), ({}, 'invalid', reason))
+
+    def test_a_tampered_hash_a_wrong_code_or_a_bad_configuration_covers_nothing(self):
+        reviewed, _ = self.configured()
+        entries = json.loads(reviewed)
+        tampered = copy.deepcopy(entries); tampered[0]['closing_reviews'][0]['sha256'] = 'cd' * 32
+        edited = copy.deepcopy(entries); edited[0]['note']['decision'] = 'Edited after the review.'
+        missing = copy.deepcopy(entries); missing[0]['closing_reviews'] = missing[0]['closing_reviews'][:1]
+        for value in (tampered, edited, missing):
+            covered, summary = cloud_monitoring.reviewed_warnings(self.store, json.dumps(value), '2026-08-31T20:00:00Z')
+            self.assertEqual((covered, summary[0]['state']), ({}, 'invalid'))
+        # A note that covers only home_field cannot borrow a closing review of a prior_win_pct_diff alert.
+        wrong, _ = self.configured(note=self.note((HOME,)), codes=(HOME, WIN_PCT))
+        covered, summary = cloud_monitoring.reviewed_warnings(self.store, wrong, '2026-08-31T20:00:00Z')
+        self.assertEqual((covered, summary[0]['reason']), ({}, 'reviewed_alert_mismatch'))
+        for bad in ('not json', '{}', json.dumps([{'note': {}}])):
+            covered, summary = cloud_monitoring.reviewed_warnings(self.store, bad, '2026-08-31T20:00:00Z')
+            self.assertEqual((covered, summary[0]['state']), ({}, 'invalid'))
+        self.run_after('not json')
+        self.assertTrue({HOME, WIN_PCT} <= self.emailed())
+
+    def test_handler_reads_the_reviewed_warnings_parameter(self):
+        reviewed, review_id = self.configured()
+        env = {'WEEKLY_STATE_MACHINE_ARN': self.machine, 'FBS_S3_BUCKET': BUCKET, 'FBS_S3_PREFIX': PREFIX,
+               'APPROVED_MODEL_REFERENCE': json.dumps(self.fixture.event['model_reference']), 'ALERT_TOPIC_ARN': 'topic-under-test',
+               'REVIEWED_WARNINGS': reviewed}
+        sns = Mock()
+        clients = {'s3': self.client, 'stepfunctions': self.states, 'sns': sns}
+        event = {'source': 'aws.states', 'detail-type': 'Step Functions Execution Status Change',
+                 'detail': {'stateMachineArn': self.machine, 'executionArn': self.arn, 'status': 'SUCCEEDED'}}
+        with patch.dict(cloud_monitoring.os.environ, env), patch.object(cloud_monitoring.boto3, 'client', side_effect=lambda name, **k: clients[name]):
+            result = cloud_monitoring.handler(event, None)
+        notices = {n['code']: n for n in result['notices']}
+        self.assertEqual({notices[c]['notice'] for c in (HOME, WIN_PCT)}, {'suppressed'})
+        subjects = [c.kwargs['Subject'] for c in sns.publish.call_args_list]
+        self.assertFalse(any(HOME in s or WIN_PCT in s for s in subjects))
+
+    def test_template_parameter_defaults_to_no_suppression(self):
+        t = template('cloud-monitoring.yaml')
+        self.assertEqual(t['Parameters']['ReviewedWarnings']['Default'], '[]')
+        self.assertEqual(t['Resources']['Monitor']['Properties']['Environment']['Variables']['REVIEWED_WARNINGS'],
+                         {'Ref': 'ReviewedWarnings'})
+        self.assertNotIn('REVIEWED_WARNINGS', t['Resources']['Review']['Properties']['Environment']['Variables'])
+
+
 def forecast(n, kickoff, p, week='14', stored='2026-11-30T17:01:00Z', run='fbs-sched-2026-w14', window='week14'):
     return {'game_id': str(202600 + n), 'season': '2026', 'week': week, 'home_id': str(100 + n), 'away_id': str(200 + n),
             'home_team': f'Home {n}', 'away_team': f'Away {n}', 'cutoff': kickoff, 'home_win_probability': str(p),

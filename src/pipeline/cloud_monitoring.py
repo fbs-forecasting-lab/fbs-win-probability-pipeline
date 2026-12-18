@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import boto3
@@ -103,7 +104,68 @@ def selected_review(store, reference, analysis_sha256):
     return 'selected_alert_'+result['action']
 
 
-def report_run(event, store):
+REVIEWABLE_CODE=re.compile(r'distribution_change_[a-z0-9_]{1,60}')
+NOTE_FIELDS=frozenset({'schema_version','kind','covered_codes','maximum_severity','source_report_sha256','alert_ids',
+                       'observed','explanation','decision','investigate_if','expires_at'})
+SEVERITY_RANK={'info':0,'warning':1,'critical':2}
+
+
+def reviewed_warnings(store, configured, as_of):
+    """Return ({code: (review_id, maximum_severity)}, summary) for approved, unexpired drift reviews.
+
+    configured is the REVIEWED_WARNINGS JSON: a list of {"note": {...}, "closing_reviews": [{alert_id, sequence,
+    sha256}]}. The review ID is the SHA-256 of the canonical note. A note covers its codes only while as_of is
+    before expires_at and only when, for every code, a recorded review with that exact hash closed a genuine
+    warning alert of that code with reason false_positive and listed the review ID among its evidence hashes.
+    Only distribution_change_* codes can be covered. Anything that does not verify covers nothing, so the
+    warning is emailed as before; the summary says why.
+    """
+    covered,summary={},[]
+    try:entries=json.loads(configured) if isinstance(configured,str) else configured
+    except ValueError:return covered,[{'state':'invalid','reason':'unparseable_configuration'}]
+    if not isinstance(entries,list) or len(entries)>5:return covered,[{'state':'invalid','reason':'malformed_configuration'}]
+    for entry in entries:
+        item={'review_id':None,'state':'invalid'};summary.append(item)
+        try:
+            if not isinstance(entry,dict) or set(entry)!={'note','closing_reviews'}:raise ContractError('malformed_entry')
+            note,refs=entry['note'],entry['closing_reviews']
+            if (not isinstance(note,dict) or set(note)!=NOTE_FIELDS or type(note['schema_version']) is not int
+                    or note['schema_version']!=1 or note['kind']!='reviewed_warning_note'):raise ContractError('malformed_note')
+            codes=note['covered_codes']
+            if (not isinstance(codes,list) or not codes or len(set(map(str,codes)))!=len(codes)
+                    or not all(isinstance(c,str) and REVIEWABLE_CODE.fullmatch(c) for c in codes)):raise ContractError('unsupported_codes')
+            if note['maximum_severity']!='warning':raise ContractError('unsupported_severity')
+            model_contract.hex_id(note['source_report_sha256'])
+            expires=games._utc_timestamp(note['expires_at'])
+            review_id=digest(encode(note));item.update(review_id=review_id,covered_codes=sorted(codes),expires_at=expires)
+            if metrics.instant(as_of)>=metrics.instant(expires):item['state']='expired';continue
+            if not isinstance(refs,list) or not 1<=len(refs)<=10:raise ContractError('malformed_review_references')
+            verified=set()
+            for ref in refs:
+                if (not isinstance(ref,dict) or set(ref)!={'alert_id','sequence','sha256'} or type(ref['sequence']) is not int
+                        or not 1<=ref['sequence']<100):raise ContractError('malformed_review_reference')
+                model_contract.hex_id(ref['alert_id']);model_contract.hex_id(ref['sha256'])
+                base=store.prefix+'/monitoring/alerts/'+ref['alert_id']
+                review=json.loads(verified_object(store,base+'/reviews/'+str(ref['sequence']).zfill(3)+'.json',ref['sha256']))
+                if (review.get('alert_id')!=ref['alert_id'] or review.get('sequence')!=ref['sequence'] or review.get('action')!='closed'
+                        or review.get('reason')!='false_positive' or review.get('simulation') is not False
+                        or review_id not in review.get('evidence_hashes',[])):raise ContractError('review_not_approved')
+                original=json.loads(store._get(base+'/alert.json'))
+                if (not isinstance(original,dict) or original.get('alert_id')!=ref['alert_id']
+                        or digest(encode({k:v for k,v in original.items() if k!='alert_id'}))!=ref['alert_id']
+                        or original.get('simulated') is not False or original.get('severity')!='warning'
+                        or original.get('code') not in codes):raise ContractError('reviewed_alert_mismatch')
+                verified.add(original['code'])
+            if verified!=set(codes):raise ContractError('code_without_closing_review')
+            item['state']='active'
+            for code in codes:covered.setdefault(code,(review_id,note['maximum_severity']))
+        except Exception as exc:
+            item['reason']=str(exc) if isinstance(exc,ContractError) else type(exc).__name__
+    return covered,summary
+
+
+def report_run(event, store, reviewed='[]'):
+    """Build one monitoring report. reviewed is the REVIEWED_WARNINGS configuration (see reviewed_warnings)."""
     stage,base,request='request_validation',None,None
     try:
         request=contract.validate_report(event);store._private_bucket()
@@ -126,14 +188,19 @@ def report_run(event, store):
                 issues.append({'code':'performance_change_window_'+str(index),'severity':'warning','count':window['matched']})
         records=[]
         analysis_sha256=digest(encode({k:v for k,v in request.items() if k not in ('run_token','review_reference')}|{'policy':contract.POLICY}))
+        covered,coverage=reviewed_warnings(store,reviewed,request['as_of'])
         for issue in issues:
-            records.append(alert(store,{'analysis_sha256':analysis_sha256,'weekly_reference':request['weekly_reference'],
+            record=alert(store,{'analysis_sha256':analysis_sha256,'weekly_reference':request['weekly_reference'],
                 'as_of':request['as_of'],'measure':issue},issue['code'],issue['severity'],
-                'Inspect source versions, sample sizes and evidence. Human review required; do not retrain or approve forecasts automatically.',simulated=request['evidence_mode']=='synthetic_test'))
+                'Inspect source versions, sample sizes and evidence. Human review required; do not retrain or approve forecasts automatically.',simulated=request['evidence_mode']=='synthetic_test')
+            # A reviewed repeat is still recorded and listed, but not emailed; a higher severity is always emailed.
+            if issue['code'] in covered and SEVERITY_RANK[issue['severity']]<=SEVERITY_RANK[covered[issue['code']][1]]:
+                record=dict(record,notice='suppressed',review_id=covered[issue['code']][0])
+            records.append(record)
         report=dict(STATUS,request=request,policy=contract.POLICY,source_identities=data['weekly']['artifact_sha256'],
             training_seasons=data['metadata']['training_seasons'],training_n=data['metadata']['counts']['train'],
             model_reference=request['model_reference'],outcome_lineage=lineage,pipeline_state=data['weekly']['state'],
-            quality=quality,distributions=drift,performance=performance,alerts=records,
+            quality=quality,distributions=drift,performance=performance,alerts=records,reviewed_warnings=coverage,
             review_state=selected_review(store,request['review_reference'],analysis_sha256),operational_forecast_approved=False,
             limitations=['Distribution changes are not concept drift.','Missing labels are not zero error.',
                          'Historical publication and operational approval remain unverified.'])
@@ -212,10 +279,12 @@ def report_request(store, run_token, execution, model_reference):
             'review_reference':None,'allow_retrospective_demo':True,'evidence_mode':'saved_retrospective'}
 
 
-def after_run(execution_arn, store, states, machine, model_reference, send):
+def after_run(execution_arn, store, states, machine, model_reference, send, reviewed='[]'):
     """Run after every finished weekly execution: execution check always, the report when it succeeded.
 
-    Warning and critical alerts go to send(run_token, reference). Nothing here retrains or approves anything.
+    Warning and critical alerts go to send(run_token, reference), except a report warning that an approved,
+    unexpired review covers (see reviewed_warnings): its notice is 'suppressed' with the review ID. Execution
+    failures and monitoring failures are never suppressed. Nothing here retrains or approves anything.
     """
     execution=execution_run({'operation':'execution','schema_version':1,'execution_arn':execution_arn},store,states,machine)
     if execution['state']!='completed':raise ContractError('Execution monitoring did not complete.')
@@ -224,11 +293,16 @@ def after_run(execution_arn, store, states, machine, model_reference, send):
     except (KeyError,TypeError,ValueError):raise ContractError('Finished execution has no valid run token.') from None
     references=list(execution['alerts']);report=None
     if execution['pipeline_status']=='SUCCEEDED' and not execution['application_failure_count']:
-        report=report_run(report_request(store,run_token,detail,model_reference),store)
+        report=report_run(report_request(store,run_token,detail,model_reference),store,reviewed)
         references+=report.get('alert_references',[])
         if 'alert_reference' in report:references.append(report['alert_reference'])
         elif report['state']=='failed':raise ContractError('Monitoring report failed before recording an alert.')
-    notices=[{'alert_id':r['alert_id'],'code':r['code'],'severity':r['severity'],'notice':send(run_token,r)} for r in references]
+    notices=[]
+    for r in references:
+        notice={'alert_id':r['alert_id'],'code':r['code'],'severity':r['severity']}
+        if r.get('notice')=='suppressed':notice.update(notice='suppressed',review_id=r['review_id'])
+        else:notice['notice']=send(run_token,r)
+        notices.append(notice)
     return dict(STATUS,state='completed',run_token=run_token,pipeline_status=execution['pipeline_status'],
                 report_state=None if report is None else report['state'],
                 report_sha256=None if report is None else report.get('report_sha256'),
@@ -245,7 +319,8 @@ def handler(event,context):
             store=MonitorStore(boto3.client('s3',config=CONFIG),os.environ['FBS_S3_BUCKET'],os.environ['FBS_S3_PREFIX'])
             sns=boto3.client('sns',config=CONFIG);private=(store.bucket,store.prefix)
             def send(run_token,reference):return alert_notice.notify(store,sns,topic,run_token,reference,private)
-            return after_run(detail['executionArn'],store,boto3.client('stepfunctions',config=CONFIG),machine,model,send)
+            return after_run(detail['executionArn'],store,boto3.client('stepfunctions',config=CONFIG),machine,model,send,
+                             os.environ.get('REVIEWED_WARNINGS','[]'))
         if event.get('operation')=='simulate_alert':
             if os.environ.get('ALLOW_ALERT_SIMULATION','false')!='true' or set(event)!={'operation','schema_version','simulation_token','as_of'} or type(event['schema_version']) is not int or event['schema_version']!=1:
                 raise ContractError('Alert simulation is disabled or malformed.')
@@ -261,7 +336,7 @@ def handler(event,context):
             reference=alert(store,{'simulation_token_sha256':digest(event['simulation_token'].encode()),'as_of':games._utc_timestamp(event['as_of'])},
                 'simulated_monitoring_check','info','Explicit smoke-test alert; not a genuine incident disposition.',simulated=True)
             return dict(STATUS,state='completed',alert_reference=reference,simulated=True)
-        result=report_run(event,store) if event['operation']=='report' else execution_run(event,store,boto3.client('stepfunctions',config=CONFIG),machine)
+        result=report_run(event,store,os.environ.get('REVIEWED_WARNINGS','[]')) if event['operation']=='report' else execution_run(event,store,boto3.client('stepfunctions',config=CONFIG),machine)
         if result['state']=='failed':raise ContractError('Monitoring failed; inspect immutable alert/evidence records.')
         return result
     except Exception as exc:

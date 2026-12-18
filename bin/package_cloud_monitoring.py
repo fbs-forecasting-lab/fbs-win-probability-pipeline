@@ -33,6 +33,9 @@ def validate_template():
     template=json.loads((ROOT/'infra/cloud-monitoring.yaml').read_text());r=template['Resources']
     assert len(r)==14 and r['RunEndRule']['Properties']['State']=={'Ref':'RunEndRuleState'}
     assert template['Parameters']['RunEndRuleState']['Default']=='DISABLED'
+    # Suppression of reviewed repeat warnings starts empty; it is set only by a reviewed parameter change.
+    assert template['Parameters']['ReviewedWarnings']['Default']=='[]'
+    assert r['Monitor']['Properties']['Environment']['Variables']['REVIEWED_WARNINGS']=={'Ref':'ReviewedWarnings'}
     for n in ('Monitor','Review'):
         assert r[n]['Properties']['Runtime']=='python3.14' and r[n]['Properties']['ReservedConcurrentExecutions']==1
         assert r[n]['Properties']['RuntimeManagementConfig']==RUNTIME_PIN

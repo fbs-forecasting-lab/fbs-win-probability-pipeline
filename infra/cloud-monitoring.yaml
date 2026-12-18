@@ -54,6 +54,13 @@
       ],
       "Default": "DISABLED",
       "Description": "State of the rule that runs monitoring after every finished weekly execution."
+    },
+    "ReviewedWarnings": {
+      "Type": "String",
+      "Default": "[]",
+      "MinLength": 2,
+      "MaxLength": 3000,
+      "Description": "Approved drift reviews whose warning codes are recorded but not emailed until they expire (JSON list; see the runbook). [] suppresses nothing."
     }
   },
   "Resources": {
@@ -318,6 +325,9 @@
             },
             "ALERT_TOPIC_ARN": {
               "Ref": "AlertTopicArn"
+            },
+            "REVIEWED_WARNINGS": {
+              "Ref": "ReviewedWarnings"
             }
           }
         }
