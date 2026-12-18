@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "PM-17 scheduler-driven weekly planner: fixed Week 14/15 table and fixed 2026 postseason window, pinned request, one StartExecution per firing; no data, model, secret or query access.",
+  "Description": "PM-17 scheduler-driven weekly planner: fixed Week 14/15 table and fixed 2026 postseason window, pinned request plus the one Approved Model Registry version, one StartExecution per firing; no data, secret or query access.",
   "Parameters": {
     "CodeBucket": {
       "Type": "String"
@@ -85,6 +85,22 @@
                   ],
                   "Resource": {
                     "Ref": "StateMachineArn"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sagemaker:ListModelPackages"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sagemaker:DescribeModelPackage"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:model-package/fbs-win-probability/*"
                   }
                 },
                 {

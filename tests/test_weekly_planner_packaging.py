@@ -173,7 +173,8 @@ class PlannerTemplateTests(unittest.TestCase):
                              schedule_arn='arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + name,
                              **({'label': label} if label else {}))
                 client = planner_tests.StubStates()
-                result = planner.run(event, planner_tests.environ(), utc(moment), lambda: client, lambda line: None)
+                result = planner.run(event, planner_tests.environ(), utc(moment), lambda: client, lambda line: None,
+                                     registry_factory=planner_tests.StubRegistry)
                 self.assertEqual((result['week'], result['run_token']), (week, token))
                 request = json.loads(client.calls[0]['input'])
                 self.assertEqual((request['forecast_cutoff'], request['scoring_source']['capture_token']), (cutoff, token+'-capture'))
@@ -191,7 +192,8 @@ class PostseasonScheduleTests(unittest.TestCase):
             '<aws.scheduler.schedule-arn>', arn).replace('<aws.scheduler.execution-id>', 'd32c5kddcf5bb8c3').replace(
             '<aws.scheduler.attempt-number>', '1')
         client = planner_tests.StubStates()
-        result = planner.run(json.loads(rendered), planner_tests.environ(), moment, lambda: client, lambda line: None)
+        result = planner.run(json.loads(rendered), planner_tests.environ(), moment, lambda: client, lambda line: None,
+                             registry_factory=planner_tests.StubRegistry)
         return result, json.loads(client.calls[0]['input'])
 
     def test_postseason_schedules_default_to_disabled_and_need_an_explicit_first_time(self):
@@ -254,6 +256,9 @@ class PlannerIamTests(unittest.TestCase):
         planner_role = statements(self.resources['PlannerRole'])
         self.assertEqual([(s['Effect'], s['Action'], s['Resource']) for s in planner_role], [
             ('Allow', ['states:StartExecution'], {'Ref': 'StateMachineArn'}),
+            ('Allow', ['sagemaker:ListModelPackages'], '*'),
+            ('Allow', ['sagemaker:DescribeModelPackage'], {'Fn::Sub':
+                'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:model-package/fbs-win-probability/*'}),
             ('Allow', ['logs:CreateLogStream', 'logs:PutLogEvents'], {'Fn::Sub':
                 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fbs-weekly-planner:*'}),
         ])
@@ -268,16 +273,23 @@ class PlannerIamTests(unittest.TestCase):
             self.assertNotIn('PermissionsBoundary', props)
             for statement in statements(self.resources[role]):
                 self.assertEqual(set(statement), {'Effect', 'Action', 'Resource'})
+                registry_read = statement['Action'] in (['sagemaker:ListModelPackages'], ['sagemaker:DescribeModelPackage'])
                 for action in statement['Action']:
                     self.assertNotIn('*', action)
-                    self.assertFalse(action.startswith(('s3:', 'secretsmanager:', 'athena:', 'iam:', 'glue:', 'sagemaker:')))
+                    self.assertFalse(action.startswith(('s3:', 'secretsmanager:', 'athena:', 'iam:', 'glue:')))
+                    if action.startswith('sagemaker:'):
+                        self.assertTrue(registry_read and role == 'PlannerRole', action)
                     if action.startswith('lambda:'):
                         self.assertEqual((role, action), ('ScheduleRole', 'lambda:InvokeFunction'))
                 resource = json.dumps(statement['Resource'])
-                if '*' in resource:
-                    self.assertTrue(statement['Action'][0].startswith('logs:'), resource)
-                    self.assertTrue(resource.endswith('/aws/lambda/fbs-weekly-planner:*"}'), resource)
-                self.assertNotEqual(statement['Resource'], '*')
+                if statement['Action'] == ['sagemaker:ListModelPackages']:
+                    # No resource-level scope exists for this list action; the planner filters by group name.
+                    self.assertEqual(statement['Resource'], '*')
+                elif '*' in resource:
+                    self.assertTrue(statement['Action'][0].startswith(('logs:', 'sagemaker:DescribeModelPackage')), resource)
+                    self.assertTrue(resource.endswith(('/aws/lambda/fbs-weekly-planner:*"}',
+                                                       ':model-package/fbs-win-probability/*"}')), resource)
+                    self.assertNotEqual(statement['Resource'], '*')
 
     def test_trust_policies_name_one_service_and_bind_the_scheduler_to_this_account(self):
         lambda_trust, = self.resources['PlannerRole']['Properties']['AssumeRolePolicyDocument']['Statement']

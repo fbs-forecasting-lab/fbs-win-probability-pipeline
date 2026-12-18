@@ -237,7 +237,7 @@
         "Architectures": [
           "x86_64"
         ],
-        "Handler": "src.pipeline.cloud_weekly.handler",
+        "Handler": "src.pipeline.registered_weekly.handler",
         "Role": {
           "Fn::GetAtt": [
             "WeeklyRole",

@@ -65,6 +65,25 @@ class WeeklyPackagingTests(unittest.TestCase):
         self.assertTrue(all(n.startswith('src/') for n in module.SOURCE_FILES))
         self.assertIn('src/pipeline/preparation_identity_v2.json', module.SOURCE_FILES)
         self.assertNotIn('src/pipeline/deployment_preflight.py', module.SOURCE_FILES)
+        # The worker ZIP adds only its entry point; the shared list and every identity hash leave it out.
+        self.assertEqual(module.WORKER_FILES, (*module.SOURCE_FILES, 'src/pipeline/registered_weekly.py'))
+        from src.pipeline import model_contract, monitor_contract, weekly_contract
+        import inspect
+        for module_ in (weekly_contract, model_contract, monitor_contract):
+            self.assertNotIn('registered_weekly', inspect.getsource(module_))
+
+    def test_worker_handler_is_the_registered_model_entry_point(self):
+        self.assertEqual(self.resources['Weekly']['Properties']['Handler'], 'src.pipeline.registered_weekly.handler')
+        spec = importlib.util.spec_from_file_location('weekly_packager', ROOT/'bin/package_cloud_weekly.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        broken = json.loads(json.dumps(self.template))
+        broken['Resources']['Weekly']['Properties']['Handler'] = 'src.pipeline.cloud_weekly.handler'
+        original = Path.read_text
+        def read(path, *args, **kwargs):
+            return json.dumps(broken) if path.name == 'cloud-weekly.yaml' else original(path, *args, **kwargs)
+        with patch.object(Path, 'read_text', read):
+            with self.assertRaises(AssertionError):
+                module.validate_template()
 
     def test_raw_manifest_list_contexts_allow_only_supported_seasons_and_one_key(self):
         statements = self.resources['WeeklyRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']
@@ -97,6 +116,8 @@ class WeeklyPackagingTests(unittest.TestCase):
             {'Fn::Sub': '${ProjectPrefix}/raw/cfbd/games/season='+str(y)+'/*'} for y in range(2021, 2027))
         # The runtime pin moved into the template (it was set outside CloudFormation on 2026-12-17).
         original['Resources']['Weekly']['Properties']['RuntimeManagementConfig'] = self.monitoring_pin()
+        # The entry point checks the registered model pin before the unchanged worker runs.
+        original['Resources']['Weekly']['Properties']['Handler'] = 'src.pipeline.registered_weekly.handler'
         self.assertEqual(self.template, original)
 
     def monitoring_pin(self):

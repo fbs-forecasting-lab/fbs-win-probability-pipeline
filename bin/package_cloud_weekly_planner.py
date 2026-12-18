@@ -44,7 +44,8 @@ SCHEDULES = {
 # The planner still accepts their firings, but the template must not define them again.
 RETIRED_SCHEDULES = frozenset({'Week14ProofSchedule', 'Week14BackupSchedule', 'TuesdaySchedule'})
 POSTSEASON_PARAMETERS = {'PostseasonFirstRunState', 'PostseasonRecurringState'}
-ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents'},
+ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents',
+                                'sagemaker:ListModelPackages', 'sagemaker:DescribeModelPackage'},
                 'ScheduleRole': {'lambda:InvokeFunction'}}
 
 
@@ -103,6 +104,13 @@ def validate_template():
     for role, expected in ROLE_ACTIONS.items():
         actions = {a for s in allowed_statements(resources[role]) for a in s['Action']}
         check(actions == expected, f'{role} actions changed.')
+    registry = {tuple(s['Action']): s['Resource'] for s in allowed_statements(resources['PlannerRole'])
+                if s['Action'][0].startswith('sagemaker:')}
+    # ListModelPackages has no resource-level scope (Service Authorization Reference), so it needs "*";
+    # the group is chosen by the request filter. DescribeModelPackage is scoped to this group's versions.
+    check(registry == {('sagemaker:ListModelPackages',): '*', ('sagemaker:DescribeModelPackage',): {'Fn::Sub':
+          'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:model-package/fbs-win-probability/*'}},
+          'Planner registry permissions must be read-only and scoped to the fbs-win-probability group.')
     return template
 
 

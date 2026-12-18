@@ -16,6 +16,10 @@ SOURCE_FILES = (*packaging.SOURCE_FILES, 'src/pipeline/cloud_preparation.py', 's
                 'src/pipeline/weekly_contract.py', 'src/pipeline/cloud_weekly.py')
 # Python 3.14.10 (python:3.14.mainline.v118): the model claim check compares the training Python version.
 # The monitoring packager reuses this pin, so every model-loading function shares one value.
+# The worker's entry point checks the registered model pin, then calls cloud_weekly.handler unchanged. It is
+# not in SOURCE_FILES (which the monitoring and results packages extend) and not in any identity hash.
+WORKER_FILES = (*SOURCE_FILES, 'src/pipeline/registered_weekly.py')
+HANDLER = 'src.pipeline.registered_weekly.handler'
 RUNTIME_PIN = {'UpdateRuntimeOn':'Manual','RuntimeVersionArn':'arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d'}
 
 
@@ -27,6 +31,7 @@ def validate_template():
     assert resources['Schedule']['Properties']['Target']['RetryPolicy']['MaximumRetryAttempts'] == 0
     assert resources['Weekly']['Properties']['Runtime'] == 'python3.14'
     assert resources['Weekly']['Properties']['RuntimeManagementConfig'] == RUNTIME_PIN
+    assert resources['Weekly']['Properties']['Handler'] == HANDLER
     assert resources['WeeklyAsync']['Properties']['MaximumRetryAttempts'] == 0
     states = resources['Workflow']['Properties']['Definition']['States']
     assert 'Retry' not in states['Advance'] and states['Budget']['Choices'][0]['NumericGreaterThanEquals'] == 7
@@ -44,7 +49,7 @@ def main():
     if args.validate_only:
         print('Weekly template invariants: OK; not deployed')
     elif args.output_dir:
-        packaging.SOURCE_FILES = SOURCE_FILES
+        packaging.SOURCE_FILES = WORKER_FILES
         packaging.validate_template = validate_template
         archive = packaging.build(args.output_dir, args.dependencies_dir)
         archive.rename(archive.with_name('cloud-weekly.zip'))
