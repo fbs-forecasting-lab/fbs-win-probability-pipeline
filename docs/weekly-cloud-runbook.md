@@ -1112,3 +1112,147 @@ both run as `hampton-admin` with no stored access key.
 - **Budget.** A monthly cost budget alerts on usage before credits: credits and
   refunds are filtered out. It alerts by email when actual spend passes 40% and
   100% of the limit, and when forecasted spend passes 100%.
+
+## Public dashboard API (planned deploy)
+
+Built offline on `feature/public-api` (December 18, 2026). **Nothing in this section is
+deployed.** The endpoint, response schema, CFBD terms notes and cost are in
+[Public dashboard API](public-api.md). Redacted evidence is in ignored
+`data/processed/public-api-offline/`.
+
+| Piece | File |
+| --- | --- |
+| Document builder (pure; reads through a prefix-relative reader) | `src/pipeline/public_dashboard.py` |
+| Lambda handler, one route `GET /v1/dashboard` | `src/pipeline/cloud_public_api.py` |
+| New stack `fbs-public-api` | `infra/cloud-public-api.yaml` |
+| Packager and template validator | `bin/package_cloud_public_api.py` |
+| Live read-only preview and leak scan | `bin/build_dashboard_preview.py` |
+| Tests | `tests/test_public_api.py` |
+
+### What the stack creates
+
+Ten resources, none of which touch an existing stack:
+
+- **HTTP API** `fbs-public-api`, with one route, `GET /v1/dashboard`, a Lambda proxy integration
+  (payload 2.0) and the `$default` stage (auto-deploy). The stage throttles at burst 10, rate 5,
+  and has no access logging. CORS allows only the `AllowedOrigins` parameter (default
+  `https://hamptonabbott.com,https://www.hamptonabbott.com`; exact HTTPS origins only, never a
+  wildcard), with methods GET and OPTIONS and no credentials.
+- **Function** `fbs-public-api`: python3.14, Manual runtime pin on `python:3.14.mainline.v118`
+  (the same `RuntimeVersionArn` as the monitoring and results functions), reserved concurrency 2,
+  timeout 10 s, 256 MB. Its environment holds only the bucket, prefix and approved model reference.
+- **Role** `fbs-public-api-execution`:
+  - `s3:GetObject` on `results/2026/*/complete.json` and `results/2026/*/results.json`;
+  - `s3:GetObject` on `weekly/runs/*/complete.json`, `inference/predictions.csv`,
+    `preparation/dataset/prediction.csv` and `preparation/eligibility.json`;
+  - `s3:GetObject` on the pinned training receipt and the approved model's `evaluation.json`;
+  - `s3:ListBucket` only when the request prefix equals `<prefix>/results/2026/`;
+  - its own log stream writes.
+  An explicit deny covers S3 writes and deletes, Secrets Manager, Lambda invoke and SNS publish.
+- **Log group** `/aws/lambda/fbs-public-api` (14 days, retained on stack deletion), and a metric
+  filter counting the handler's `dashboard_build_failed` log line (metric
+  `fbs-public-api/DashboardBuildFailures`).
+- **Alarm** `fbs-public-api-errors`: the sum of handled build failures (every 503), function errors
+  and API 5xx is at least 1 in 5 minutes. It sends ALARM and OK to `AlertTopicArn`. The topic
+  policy already allows alarms named `fbs-*`.
+
+Week 13 final scores are not in S3. The packager builds a derived, hash-pinned bundle from the
+private `data/processed/pm18-week13-evaluation/outcomes.json` (SHA-256 `7d3a138d…`) and puts it in
+the ZIP, so **packaging needs that private file on the machine**. The function refuses any other
+bundle bytes.
+
+### Offline evidence (December 18, 2026)
+
+- Tests: 529 before, 559 after (30 new; all pass).
+- Package (`package-v2/`): 15,710 bytes, SHA-256
+  `fa7a86e996e955d045adbf2b37018ad08382ba55ac43dc7aade9924e32e0488d`, no vendored dependencies (uses
+  the runtime's boto3). The rebuild is byte-identical.
+- Preview from live objects (read-only, newest results `fbs-results-2026-20261218`, as of
+  2026-12-18T13:01:38Z): 120 games, 113 forecasts, 67 scored, 43 correct, 18 unscored, 35 upcoming.
+  Season Brier 0.2234 against the baseline's 0.2482. Week 13 equals the results job's own code and the
+  recorded group C (43 of 66, Brier 0.2229). Leak scan and forbidden-key check clean. Week 14 shows
+  10 unscored (`outcome_capture_pending`) because that morning's Week 14 final-score capture
+  failed; the next daily run retries it.
+- A cold build from the extracted ZIP took 5.4 s from a home connection (about 0.34 s per S3
+  request, with runs read in parallel). Inside us-east-1 it should be well under the 10 s timeout;
+  step 5 below confirms it.
+
+### Deploy plan
+
+**When:** Wednesday, December 23, 2026, only after the December 22 registry deploy is verified.
+Stay clear of the 08:00–08:15 ET results run, and finish well before the Thursday, December 24
+09:00 ET postseason run. A good window is 10:00–16:00 ET on the 23rd. The stack is new and
+independent: no existing stack, schedule or function changes.
+
+1. **Preflight (read-only).** `aws sts get-caller-identity` shows `user/hampton-admin`. Check that
+   the December 22 deploy is verified and the 08:00 results run on the 23rd completed. Then:
+   - Read the `fbs-results` stack parameters (`ProjectBucket`, `ProjectPrefix`, `CodeBucket`,
+     `ModelId`, `TrainingTokenSha256`, `ApprovedModelReference`, `AlertTopicArn`). The new stack
+     uses the same values.
+   - Confirm there is no `fbs-public-api` stack, function, role or log group.
+   - Confirm the account's unreserved concurrency stays at or above the AWS minimum of 10 after
+     reserving 2.
+2. **Package and validate (local).** From the merged commit:
+   ```bash
+   .venv/bin/python -B -m unittest discover -s tests
+   ```
+   ```bash
+   .venv/bin/python -B bin/package_cloud_public_api.py --validate-only
+   ```
+   ```bash
+   .venv/bin/python -B bin/package_cloud_public_api.py --output-dir data/processed/public-api-deploy-20261223/package
+   ```
+   ```bash
+   .venv/bin/python -B bin/build_dashboard_preview.py --output-dir data/processed/public-api-deploy-20261223/preview
+   ```
+   The preview must report clean leak scans and all Week 13 checks `true`.
+3. **Upload the code (the only S3 write).** Upload the ZIP once to
+   `<prefix>/cloud-artifacts/cloud-public-api/<sha256>.zip` with `--if-none-match '*'`, read it
+   back and compare the SHA-256.
+4. **Change set I review.** Create a CREATE change set for `fbs-public-api` from
+   `infra/cloud-public-api.yaml`, with the parameters from step 1, the new `CodeKey` and the
+   default `AllowedOrigins` (add a Vercel preview origin here only if needed). Use
+   `--capabilities CAPABILITY_NAMED_IAM`. Describe it: exactly the ten resources above, all `Add`.
+   **Stop for Hampton's review.** Execute only after his explicit approval, then wait for
+   `CREATE_COMPLETE`.
+5. **Curl check.** With `URL` set to the stack output `DashboardUrl`:
+   ```bash
+   curl -sS -D - -o data/processed/public-api-deploy-20261223/live.json "$URL"
+   ```
+   Expect `200`, `Content-Type: application/json` and `Cache-Control: public, max-age=300`. Then:
+   - Leak-scan `live.json` the same way the preview does (bucket, prefix, account and address
+     compared without printing), and confirm `data_as_of` is the 23rd's results.
+   - `curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$URL"` gives `404`. Adding `?window=x`
+     changes nothing.
+   - A preflight with `-X OPTIONS -H 'Origin: https://hamptonabbott.com'
+     -H 'Access-Control-Request-Method: GET'` returns `access-control-allow-origin:
+     https://hamptonabbott.com`. The same request with `Origin: https://example.com` returns no
+     allow-origin header.
+   - In `/aws/lambda/fbs-public-api`, read the first `REPORT` line: `Duration` well under 10,000 ms
+     and `INIT_START` on `python:3.14.mainline.v118`. Confirm there is no `dashboard_build_failed`
+     line.
+6. **Alarm check.**
+   - `fbs-public-api-errors` exists with actions enabled, AlarmActions and OKActions equal to the
+     topic, and state `OK` or `INSUFFICIENT_DATA`.
+   - After a few minutes, `aws cloudwatch list-metrics --namespace AWS/ApiGateway --dimensions
+     Name=ApiId,Value=<api id>` should list `5xx`. If it does not, note it: the other two alarm
+     inputs still cover the handler and the function.
+   - Delivery test: `aws cloudwatch set-alarm-state --alarm-name fbs-public-api-errors
+     --state-value ALARM --state-reason "Delivery test"`. Hampton confirms the ALARM email and the
+     OK email that follows.
+7. **Record.** Add a deployment record here (stack, ZIP SHA-256, code key, function `CodeSha256`,
+   runtime, curl and alarm results) with `<bucket>`, `<prefix>` and `<account>` redacted.
+   Then give the website its `DashboardUrl`.
+
+### Rollback
+
+The stack is independent, so rollback is one call:
+
+```bash
+aws cloudformation delete-stack --stack-name fbs-public-api
+```
+
+Wait for `DELETE_COMPLETE`. This removes the API, function, role, permission, metric filter and
+alarm. The log group is retained by design; delete it only with approval. The uploaded ZIP stays as
+an immutable artifact. The website then shows its "unavailable" state. Nothing else needs undoing,
+because no other stack, schedule or object was changed.
