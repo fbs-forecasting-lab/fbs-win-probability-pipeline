@@ -32,8 +32,7 @@ NEW_YORK = ZoneInfo('America/New_York')
 RESOURCES = {
     'PlannerLogs': 'AWS::Logs::LogGroup', 'PlannerRole': 'AWS::IAM::Role', 'Planner': 'AWS::Lambda::Function',
     'PlannerAsync': 'AWS::Lambda::EventInvokeConfig', 'ScheduleRole': 'AWS::IAM::Role',
-    'Week14ProofSchedule': 'AWS::Scheduler::Schedule', 'Week14BackupSchedule': 'AWS::Scheduler::Schedule',
-    'TuesdaySchedule': 'AWS::Scheduler::Schedule', 'PostseasonFirstSchedule': 'AWS::Scheduler::Schedule',
+    'PostseasonFirstSchedule': 'AWS::Scheduler::Schedule',
     'PostseasonRecurringSchedule': 'AWS::Scheduler::Schedule', 'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
 }
 PLACEHOLDERS = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_arn': '<aws.scheduler.schedule-arn>',
@@ -93,51 +92,50 @@ class PlannerTemplateTests(unittest.TestCase):
         self.assertNotIn('fbs-weekly-pipeline', {p['Name'] for p in self.schedules.values()})
         self.assertNotIn('"Schedule"', text)
 
-    def test_schedule_expressions_time_zones_windows_and_states(self):
-        expected = {
-            'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED'),
-            'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED'),
-            'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED'),
-        }
-        self.assertEqual(set(self.schedules) - POSTSEASON_SCHEDULES, set(expected))
-        for name, (schedule, expression, state) in expected.items():
+    def test_only_the_postseason_schedules_remain_with_new_york_time_and_defaults(self):
+        self.assertEqual(set(self.schedules), POSTSEASON_SCHEDULES)
+        names = {p['Name'] for p in self.schedules.values()}
+        for retired in ('fbs-weekly-planner-week14-proof', 'fbs-weekly-planner-week14-backup', 'fbs-weekly-planner-tuesday'):
+            self.assertNotIn(retired, names)
+        for name, props in self.schedules.items():
             with self.subTest(schedule=name):
-                props = self.schedules[name]
-                self.assertEqual((props['Name'], props['ScheduleExpression'], props['State']), (schedule, expression, state))
                 self.assertEqual(props['ScheduleExpressionTimezone'], 'America/New_York')
                 self.assertEqual(props['FlexibleTimeWindow'], {'Mode': 'OFF'})
                 self.assertNotIn('ActionAfterCompletion', props)
                 self.assertNotIn('GroupName', props)
-        tuesday = self.schedules['TuesdaySchedule']
-        self.assertEqual((tuesday['StartDate'], tuesday['EndDate']), ('2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z'))
-        for name in ('Week14ProofSchedule', 'Week14BackupSchedule'):
-            self.assertNotIn('StartDate', self.schedules[name])
-            self.assertNotIn('EndDate', self.schedules[name])
+        self.assertNotIn('StartDate', self.schedules['PostseasonFirstSchedule'])
+        self.assertNotIn('EndDate', self.schedules['PostseasonFirstSchedule'])
+
+    def test_packager_refuses_a_retired_schedule(self):
+        packager = load_packager()
+        broken = json.loads(json.dumps(self.template))
+        broken['Resources']['TuesdaySchedule'] = json.loads(json.dumps(self.template['Resources']['PostseasonRecurringSchedule']))
+        with patch.object(Path, 'read_text', return_value=json.dumps(broken)):
+            with self.assertRaisesRegex(ValueError, 'eight resources'):
+                packager.validate_template()
 
     def test_every_schedule_date_bound_uses_the_scheduler_millisecond_format(self):
         # EventBridge Scheduler rejects bounds without milliseconds; the 2026-11-28 create rolled back on ...00Z.
         pattern = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
         bounds = [(n, k, p[k]) for n, p in self.schedules.items() for k in ('StartDate', 'EndDate') if k in p]
-        self.assertEqual(len(bounds), 4)
+        self.assertEqual(len(bounds), 2)
         for name, key, value in bounds:
             with self.subTest(schedule=name, key=key):
                 self.assertIsNotNone(re.fullmatch(pattern, value), value)
         packager = load_packager()
         broken = json.loads(json.dumps(self.template))
-        broken['Resources']['TuesdaySchedule']['Properties']['StartDate'] = '2026-12-02T05:00:00Z'
+        broken['Resources']['PostseasonRecurringSchedule']['Properties']['StartDate'] = '2026-12-21T05:00:00Z'
         with patch.object(Path, 'read_text', return_value=json.dumps(broken)):
             with self.assertRaisesRegex(ValueError, 'date bounds'):
                 packager.validate_template()
 
-    def test_target_inputs_carry_only_context_placeholders_and_backup_label(self):
+    def test_target_inputs_carry_only_context_placeholders_and_season_type(self):
         for name, props in self.schedules.items():
             with self.subTest(schedule=name):
                 target = props['Target']
                 self.assertEqual(target['Arn'], {'Fn::GetAtt': ['Planner', 'Arn']})
                 self.assertEqual(target['RoleArn'], {'Fn::GetAtt': ['ScheduleRole', 'Arn']})
-                label = {'label': 'r2'} if name == 'Week14BackupSchedule' else {}
-                season = {'season_type': 'postseason'} if name in POSTSEASON_SCHEDULES else {}
-                self.assertEqual(json.loads(target['Input']), dict(PLACEHOLDERS, **label, **season))
+                self.assertEqual(json.loads(target['Input']), dict(PLACEHOLDERS, season_type='postseason'))
 
     def test_retry_policies_async_retries_concurrency_and_runtime(self):
         for name, props in self.schedules.items():
@@ -164,34 +162,18 @@ class PlannerTemplateTests(unittest.TestCase):
         self.assertEqual((alarm['Namespace'], alarm['MetricName']), ('AWS/Lambda', 'Errors'))
         self.assertEqual(alarm['Dimensions'], [{'Name': 'FunctionName', 'Value': {'Ref': 'Planner'}}])
 
-    def test_tuesday_cron_fires_exactly_once_on_december_8(self):
-        props = self.schedules['TuesdaySchedule']
-        zone = ZoneInfo(props['ScheduleExpressionTimezone'])
-        firings = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
-        self.assertEqual(firings, [utc('2026-12-08T12:00:00Z')])
-        # Without the bounds the same expression would also fire on December 1 and 15.
-        unbounded = cron_firings(props['ScheduleExpression'], zone, utc('2026-11-30T00:00:00Z'), utc('2026-12-16T00:00:00Z'))
-        self.assertEqual(unbounded, [utc('2026-12-01T12:00:00Z'), utc('2026-12-08T12:00:00Z'), utc('2026-12-15T12:00:00Z')])
-
-    def test_each_schedule_firing_plans_its_expected_week_and_tokens(self):
-        expected = {'Week14ProofSchedule': ('2026-11-30T17:00:00Z', 14, 'fbs-sched-2026-w14', '2026-11-30T17:45:00Z'),
-                    'Week14BackupSchedule': ('2026-11-30T20:00:00Z', 14, 'fbs-sched-2026-w14-r2', '2026-11-30T20:45:00Z'),
-                    'TuesdaySchedule': ('2026-12-08T12:00:00Z', 15, 'fbs-sched-2026-w15', '2026-12-08T12:45:00Z')}
-        for name, (moment, week, token, cutoff) in expected.items():
+    def test_retired_week14_and_week15_firings_still_plan_their_recorded_tokens(self):
+        # The schedules are gone from the template; the planner's fixed table still maps their recorded firings.
+        expected = {'fbs-weekly-planner-week14-proof': ('2026-11-30T17:00:00Z', None, 14, 'fbs-sched-2026-w14', '2026-11-30T17:45:00Z'),
+                    'fbs-weekly-planner-week14-backup': ('2026-11-30T20:00:00Z', 'r2', 14, 'fbs-sched-2026-w14-r2', '2026-11-30T20:45:00Z'),
+                    'fbs-weekly-planner-tuesday': ('2026-12-08T12:00:00Z', None, 15, 'fbs-sched-2026-w15', '2026-12-08T12:45:00Z')}
+        for name, (moment, label, week, token, cutoff) in expected.items():
             with self.subTest(schedule=name):
-                props = self.schedules[name]
-                zone = ZoneInfo(props['ScheduleExpressionTimezone'])
-                if props['ScheduleExpression'].startswith('at('):
-                    fired = at_firing(props['ScheduleExpression'], zone)
-                else:
-                    fired, = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
-                self.assertEqual(fired, utc(moment))
-                arn = 'arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + props['Name']
-                rendered = props['Target']['Input'].replace('<aws.scheduler.scheduled-time>', moment).replace(
-                    '<aws.scheduler.schedule-arn>', arn).replace('<aws.scheduler.execution-id>', 'd32c5kddcf5bb8c3').replace(
-                    '<aws.scheduler.attempt-number>', '1')
+                event = dict(PLACEHOLDERS, scheduled_time=moment, execution_id='d32c5kddcf5bb8c3', attempt='1',
+                             schedule_arn='arn:aws:scheduler:us-east-1:000000000000:schedule/default/' + name,
+                             **({'label': label} if label else {}))
                 client = planner_tests.StubStates()
-                result = planner.run(json.loads(rendered), planner_tests.environ(), fired, lambda: client, lambda line: None)
+                result = planner.run(event, planner_tests.environ(), utc(moment), lambda: client, lambda line: None)
                 self.assertEqual((result['week'], result['run_token']), (week, token))
                 request = json.loads(client.calls[0]['input'])
                 self.assertEqual((request['forecast_cutoff'], request['scoring_source']['capture_token']), (cutoff, token+'-capture'))
