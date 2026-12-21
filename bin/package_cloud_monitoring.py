@@ -20,6 +20,11 @@ SOURCE_FILES=(*BASE_SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in ('results','c
 # Python 3.14.10 (python:3.14.mainline.v118); defined once in the weekly packager.
 RUNTIME_PIN=weekly.RUNTIME_PIN
 TOPIC={'Ref':'AlertTopicArn'}
+# Daily 12:37 New York (moved from 08:00 on 2026-12-21: morning CFBD fetches took 13-30 s, afternoon ~0.5 s).
+# 12:37 plus the 900 s timeout ends before the 13:07 Monday/Thursday planner firing; the last firing, Jan 26,
+# scores the Jan 25 championship.
+RESULTS_SCHEDULE=('fbs-results-daily','cron(37 12 * * ? *)','America/New_York',{'Mode':'OFF'},
+                  '2026-12-18T05:00:00.000Z','2027-01-27T05:00:00.000Z')
 
 
 def check_alarms(resources):
@@ -43,6 +48,10 @@ def validate_template():
     check_alarms(r)
     results=json.loads((ROOT/'infra/cloud-results.yaml').read_text());q=results['Resources']
     assert len(q)==7 and q['ResultsSchedule']['Properties']['State']=={'Ref':'ResultsScheduleState'}
+    s=q['ResultsSchedule']['Properties']
+    assert tuple(s.get(k) for k in ('Name','ScheduleExpression','ScheduleExpressionTimezone','FlexibleTimeWindow',
+                                    'StartDate','EndDate'))==RESULTS_SCHEDULE,'Results schedule identity, time or dates changed.'
+    assert q['Results']['Properties']['Timeout']==900
     assert results['Parameters']['ResultsScheduleState']['Default']=='DISABLED'
     assert q['Results']['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
     assert q['Results']['Properties']['Handler']=='src.pipeline.cloud_results.handler'

@@ -36,7 +36,7 @@ SCHEDULER_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]
 SCHEDULES = {
     'PostseasonFirstSchedule': ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
                                 {'Ref': 'PostseasonFirstRunState'}, None, None, None, 'postseason'),
-    'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(0 9 ? * MON,THU *)',
+    'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(7 13 ? * MON,THU *)',
                                     {'Ref': 'PostseasonRecurringState'}, None,
                                     '2026-12-21T05:00:00.000Z', '2027-01-26T05:00:00.000Z', 'postseason'),
 }

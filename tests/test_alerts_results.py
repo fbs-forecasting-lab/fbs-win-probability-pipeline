@@ -124,6 +124,25 @@ class TemplateTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 module.validate_template()
 
+    def test_packager_refuses_a_changed_results_schedule(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        spec = spec_from_file_location('monitor_packaging', ROOT/'bin/package_cloud_monitoring.py')
+        module = module_from_spec(spec); spec.loader.exec_module(module)
+        module.validate_template()
+        original = module.Path.read_text
+        changes = {'ScheduleExpression': ['cron(0 8 * * ? *)', 'cron(37 12 * * MON *)'],
+                   'ScheduleExpressionTimezone': ['UTC'], 'StartDate': ['2026-12-18T05:00:00Z'],
+                   'EndDate': ['2027-01-26T05:00:00.000Z'], 'FlexibleTimeWindow': [{'Mode': 'FLEXIBLE', 'MaximumWindowInMinutes': 5}]}
+        for key, values in changes.items():
+            for value in values:
+                broken = template('cloud-results.yaml')
+                broken['Resources']['ResultsSchedule']['Properties'][key] = value
+                def read(path, *a, **k):
+                    return json.dumps(broken) if path.name == 'cloud-results.yaml' else original(path, *a, **k)
+                with self.subTest(key=key, value=value), patch.object(module.Path, 'read_text', autospec=True, side_effect=read):
+                    with self.assertRaisesRegex(AssertionError, 'Results schedule'):
+                        module.validate_template()
+
     def test_run_end_rule_targets_monitoring_for_every_terminal_status(self):
         t = template('cloud-monitoring.yaml')
         self.assertEqual(t['Parameters']['RunEndRuleState'], {'Type': 'String', 'AllowedValues': ['DISABLED', 'ENABLED'],
@@ -144,21 +163,27 @@ class TemplateTests(unittest.TestCase):
         for s in notice:  # the Allow and the no-overwrite Deny both cover notice markers
             self.assertIn({'Fn::Sub': 'arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/notice.json'}, s['Resource'])
 
-    def test_results_schedule_fires_daily_at_eight_new_york_from_dec_18_through_jan_26_and_is_disabled(self):
+    def test_results_schedule_fires_daily_at_1237_new_york_from_dec_18_through_jan_26_and_is_disabled(self):
+        # Moved from 08:00 on 2026-12-21: on-the-hour morning CFBD fetches took 13-30 s, afternoon ones ~0.5 s.
         t = template('cloud-results.yaml')
         self.assertEqual(t['Parameters']['ResultsScheduleState']['Default'], 'DISABLED')
         props = t['Resources']['ResultsSchedule']['Properties']
         self.assertEqual((props['Name'], props['State'], props['ScheduleExpression'], props['ScheduleExpressionTimezone']),
-                         ('fbs-results-daily', {'Ref': 'ResultsScheduleState'}, 'cron(0 8 * * ? *)', 'America/New_York'))
+                         ('fbs-results-daily', {'Ref': 'ResultsScheduleState'}, 'cron(37 12 * * ? *)', 'America/New_York'))
         zone = ZoneInfo(props['ScheduleExpressionTimezone'])
         start, end = utc(props['StartDate']), utc(props['EndDate'])
         firings, day = [], start.astimezone(zone).date()
-        while (local := datetime(day.year, day.month, day.day, 8, tzinfo=zone)) < end:
+        while (local := datetime(day.year, day.month, day.day, 12, 37, tzinfo=zone)) < end:
             if local >= start:
                 firings.append(local)
             day += timedelta(days=1)
         self.assertEqual((firings[0].date(), firings[-1].date(), len(firings)), (date(2026, 12, 18), date(2027, 1, 26), 40))
-        self.assertTrue(all(f.astimezone(timezone.utc).hour == 13 for f in firings))  # EST all the way
+        self.assertTrue(all(f.astimezone(timezone.utc).strftime('%H:%M') == '17:37' for f in firings))  # EST all the way
+        # The last firing is Tuesday Jan 26, the day after the Jan 25 championship, and its date is LAST_DATE.
+        self.assertEqual((firings[-1].date(), firings[-1].weekday()), (cloud_results.LAST_DATE, 1))
+        # With the 900 s timeout, every run ends before the 13:07 Monday/Thursday planner firing.
+        timeout = timedelta(seconds=t['Resources']['Results']['Properties']['Timeout'])
+        self.assertTrue(all((f + timeout).time() < datetime(2026, 1, 1, 13, 7).time() for f in firings))
         target = props['Target']
         self.assertEqual(json.loads(target['Input']), {'scheduled_time': '<aws.scheduler.scheduled-time>',
             'schedule_arn': '<aws.scheduler.schedule-arn>', 'execution_id': '<aws.scheduler.execution-id>',
@@ -859,6 +884,14 @@ class ResultsJobTests(unittest.TestCase):
             with self.assertRaises(ContractError):
                 cloud_results.read_event(bad, now)
         self.assertEqual(cloud_results.token('p01', date(2027, 1, 2), 'm1'), 'fbs-results-2026-p01-20270102-m1')
+        # A 12:37 New York firing (17:37Z) takes that day's date; the next day's firing takes a new token.
+        for scheduled, day in (('2026-12-22T17:37:00Z', date(2026, 12, 22)), ('2027-01-26T17:37:00Z', date(2027, 1, 26))):
+            fired = dict(event, scheduled_time=scheduled)
+            self.assertEqual(cloud_results.read_event(fired, utc(scheduled) + timedelta(seconds=5)), (day, None))
+        self.assertEqual(cloud_results.token('p01', date(2027, 1, 26)), 'fbs-results-2026-p01-20270126')
+        # The Jan 26 run looks up every dated planner run through the Jan 25 championship forecast.
+        self.assertEqual(cloud_results.run_tokens('postseason', date(2027, 1, 26))[-2:],
+                         ('fbs-sched-2026-p01-20270125', 'fbs-sched-2026-p01-20270125-r2'))
         self.assertEqual(cloud_results.capture_event('postseason', 'fbs-results-2026-p01-20261218'),
                          {'schema_version': 1, 'season': 2026, 'week': 1, 'idempotency_token': 'fbs-results-2026-p01-20261218',
                           'season_type': 'postseason'})

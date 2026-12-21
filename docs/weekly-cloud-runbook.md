@@ -643,7 +643,36 @@ is the same execution.
 | Schedule | Expression (America/New_York) | Fires |
 | --- | --- | --- |
 | `fbs-weekly-planner-postseason-first` | `at(<PostseasonFirstRunTime>)` | once, at the parameter time |
-| `fbs-weekly-planner-postseason-monthu` | `cron(0 9 ? * MON,THU *)`, 2026-12-21 to 2027-01-25 | 11 times, Mondays and Thursdays at 09:00 |
+| `fbs-weekly-planner-postseason-monthu` | `cron(7 13 ? * MON,THU *)`, 2026-12-21 to 2027-01-25 | 11 times, Mondays and Thursdays at 13:07 (cutoff 13:52) |
+
+**Moved out of the morning (decided December 21, 2026).** The Monday/Thursday
+schedule was `cron(0 9 ? * MON,THU *)` (09:00, cutoff 09:45) through the
+Monday, December 21 run. Every CFBD fetch that started on the hour between 07:00
+and 09:00 ET took 13 to 30 seconds (four timed out); every afternoon or evening
+fetch took about 0.5 seconds. The new expression deploys with the planner
+template on Tuesday, December 22 (see [Deploy plan](#deploy-plan)), with the
+same time zone, StartDate and EndDate. The planner needs no code change: the
+cutoff is the firing time plus 45 minutes, the token date is the New York date
+of the firing, and the window check uses only the fixed postseason window.
+
+| Firing (ET) | Run token | Cutoff (ET / UTC) |
+| --- | --- | --- |
+| Thu Dec 24, 13:07 | `fbs-sched-2026-p01-20261224` | 13:52 / 18:52Z |
+| Mon Dec 28, 13:07 | `fbs-sched-2026-p01-20261228` | 13:52 / 18:52Z |
+| Thu Dec 31, 13:07 | `fbs-sched-2026-p01-20261231` | 13:52 / 18:52Z |
+| Mon Jan 4, 13:07 | `fbs-sched-2026-p01-20270104` | 13:52 / 18:52Z |
+| Thu Jan 7, 13:07 | `fbs-sched-2026-p01-20270107` | 13:52 / 18:52Z |
+| Mon Jan 11, 13:07 | `fbs-sched-2026-p01-20270111` | 13:52 / 18:52Z |
+| Thu Jan 14, 13:07 | `fbs-sched-2026-p01-20270114` | 13:52 / 18:52Z |
+| Mon Jan 18, 13:07 | `fbs-sched-2026-p01-20270118` | 13:52 / 18:52Z |
+| Thu Jan 21, 13:07 | `fbs-sched-2026-p01-20270121` | 13:52 / 18:52Z |
+| Mon Jan 25, 13:07 | `fbs-sched-2026-p01-20270125` | 13:52 / 18:52Z |
+
+The last cutoff, 2027-01-25T18:52Z, is before both the schedule's EndDate
+(2027-01-26T05:00Z) and the end of the planner's postseason window
+(2027-01-26T08:00Z). A game that kicks off on a firing day between 09:45 and
+13:52 ET is no longer re-forecast that day; its latest forecast stored before
+kickoff comes from the previous run.
 
 ### Repeated forecasts
 
@@ -734,7 +763,7 @@ on `v120` that day, so a newer runtime exists.
 | Schedule | State |
 | --- | --- |
 | `fbs-weekly-planner-postseason-first` | ENABLED (at 2026-12-17T16:30:00 ET; has fired) |
-| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 |
+| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 (moves to 13:07 ET with the December 22 deploy) |
 | `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
 
 ## Monitoring, alerts and results
@@ -750,12 +779,20 @@ run. An alert means a person investigates.
 | --- | --- | --- |
 | Alert topic `fbs-pipeline-alerts`, one email subscription | Always on once the address is confirmed | `fbs-pipeline-alerts` (`infra/cloud-alerts.yaml`) |
 | Monitoring (`fbs-pipeline-monitoring`) | After every `fbs-weekly-pipeline` execution ends: SUCCEEDED, FAILED, TIMED_OUT or ABORTED (rule `fbs-monitoring-after-run`, parameter `RunEndRuleState`, default DISABLED) | monitoring (`infra/cloud-monitoring.yaml`) |
-| Results (`fbs-results`) | Daily at 08:00 New York, December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
+| Results (`fbs-results`) | Daily at 12:37 New York (08:00 until the December 23 change), December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
 | Six alarms | Weekly execution failures and timeouts; errors in the monitoring, review, planner and results functions | monitoring, planner, results |
 
-The postseason weekly runs fire at 09:00 on Mondays and Thursdays, so the 08:00
-results job finishes before them. This matters because the ingestion function
-allows one invocation at a time.
+The postseason weekly runs fire at 13:07 on Mondays and Thursdays. The 12:37
+results job finishes before them: its 900-second timeout ends it by 12:52. This
+matters because the ingestion function allows one invocation at a time. Between
+the Tuesday and Wednesday deploys, results still run at 08:00 and the weekly
+runs at 13:07, so the order holds. The last results firing, Tuesday, January 26
+at 12:37, captures the January 25 championship's final score; its date is the
+job's last date, and it reads every planner run through
+`fbs-sched-2026-p01-20270125`. The results code has no fixed time of day: the
+token date is the New York date of the firing, `as_of` is the claim's clock
+time, and a same-day weekly run (13:07) is stored after `as_of`, so the next
+day's run picks it up, as before.
 
 The weekly worker's stack owns no alarm and needs no change, so this work does
 not update it. Its runtime pin is still set outside CloudFormation (see
@@ -1085,8 +1122,8 @@ games scored as a pass.
 | Item | State |
 | --- | --- |
 | Rule `fbs-monitoring-after-run` | **ENABLED** (parameter-only update; target `fbs-pipeline-monitoring`) |
-| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET |
-| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET) |
+| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET (moves to 12:37 ET with the December 23 change) |
+| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET; moves to 13:07 ET with the December 22 deploy) |
 
 **Email delivery.** The alarm test forced `fbs-results-errors` to ALARM at
 20:34:40 ET with a test reason; it returned to OK at 20:35:22 ET. Hampton
@@ -1348,8 +1385,9 @@ covered nothing.
 
 **When.** Only after Hampton has verified the Monday, December 21 run, inside one
 window with no scheduled firing: **Tuesday, December 22**, after the 08:00
-results run finishes and before the Thursday, December 24 09:00 weekly run (the
-results job runs every day at 08:00, so stay clear of 08:00–08:15 on any day).
+results run finishes and before the Thursday, December 24 13:07 weekly run (the
+results job still runs at 08:00 until the Wednesday change, so stay clear of
+08:00–08:15 on Tuesday).
 Run everything as `hampton-admin`. Every stack change is a change set that
 Hampton reviews before it executes. Leave every existing parameter at its
 previous value unless a step names it. Steps 4 to 6 must finish in the same
@@ -1391,11 +1429,17 @@ planner does not send, so any firing in between would fail visibly.
      `Week14BackupSchedule` and `TuesdaySchedule`.
    - `Modify` of `PlannerErrorsAlarm` (actions to the topic, in the template
      since `ade5314`).
+   - `Modify` of `PostseasonRecurringSchedule`: `ScheduleExpression`
+     `cron(0 9 ? * MON,THU *)` to `cron(7 13 ? * MON,THU *)` and its
+     description, no replacement. Time zone, StartDate, EndDate, state, target
+     and input are unchanged.
    - The description changes.
-   - Nothing else: the function and both postseason schedules must not appear.
+   - Nothing else: the function and `PostseasonFirstSchedule` must not appear.
 
-   Read back: the role policy, the two postseason schedules unchanged
-   (`-monthu` ENABLED, next Thursday, December 24 09:00), the three old
+   Read back: the role policy; `-monthu` ENABLED with
+   `cron(7 13 ? * MON,THU *)` America/New_York, StartDate
+   `2026-12-21T05:00:00.000Z`, EndDate `2027-01-26T05:00:00.000Z`, next firing
+   Thursday, December 24 13:07; `-first` unchanged; the three old
    schedules gone, and the alarm sending ALARM and OK to the topic and reading
    `OK`. The old planner code ignores the new permissions.
 5. **Worker (`fbs-weekly-pipeline`).** Build a new ZIP with
@@ -1431,8 +1475,9 @@ planner does not send, so any firing in between would fail visibly.
 
 **Verification.** The planner has no mode that skips StartExecution. Step 3's
 local `registered_model` call checks the registry lookup without one. After that,
-verify with the read-backs above and then the **Thursday, December 24 09:00**
-scheduled run:
+verify with the read-backs above and then the **Thursday, December 24 13:07**
+scheduled run (token `fbs-sched-2026-p01-20261224`, cutoff 13:52 ET,
+2026-12-24T18:52:00Z):
 - The planner log reads `started` with `model_package_version` 1.
 - `weekly/runs/<token SHA-256>/registered_model.json` holds the pin.
 - The execution SUCCEEDED, with the pin in its output.
@@ -1440,7 +1485,8 @@ scheduled run:
 - The after-run monitoring report verifies the run (the run ID is unchanged by
   design) and lists the two distribution warnings with `"notice": "suppressed"`
   and review ID `54742859…` (after step 9). No email arrives for them.
-- Any other alert is emailed, and the 08:00 results job still completes.
+- Any other alert is emailed, and the 12:37 results job still completes
+  before the 13:07 weekly run.
 
 **Rollback.**
 
@@ -1458,7 +1504,8 @@ scheduled run:
 - Planner template: to undo the alarm wiring, update with `ActionsEnabled: false`
   and no actions. The registry permissions are read-only and can stay. Do not
   recreate the three old schedules: they can never fire again, and Step
-  Functions refuses a reused run token anyway.
+  Functions refuses a reused run token anyway. The Monday/Thursday time goes
+  back only by a reviewed template change to `cron(0 9 ? * MON,THU *)`.
 - Monitoring: set `ReviewedWarnings` to `[]` (parameter-only), which stops
   suppression at the next run. To return to the deployed code, change
   `CodeKey` back to the `859da157…` ZIP. Its handler ignores
@@ -1476,6 +1523,42 @@ request is unchanged. Without the pin, the worker refuses at stage
 `registered_model` before any stage starts. `src/pipeline/demo_run.py` (the
 notebook demo) builds requests without the pin, so it cannot start a new run
 until it adds one. That change is not on this branch.
+
+### Results schedule change (Wednesday, December 23)
+
+A separate, template-only update of the `fbs-results` stack that moves
+`fbs-results-daily` from 08:00 to 12:37 New York. It needs nothing from the
+Tuesday deploy.
+
+1. **Local check.** `bin/package_cloud_monitoring.py --validate-only` passes
+   (it now refuses any other schedule name, expression, time zone, window or
+   dates) and the full test suite passes.
+2. **Change set** from the branch template as `hampton-admin`, every parameter
+   at its previous value (`CodeKey` stays on the `859da157…` ZIP,
+   `ResultsScheduleState` stays ENABLED). Expected: one `Modify` of
+   `ResultsSchedule` (`ScheduleExpression` `cron(0 8 * * ? *)` to
+   `cron(37 12 * * ? *)` and its description), no replacement, nothing else.
+   Hampton reviews it before it executes.
+3. **When.** Away from 12:30–12:45 (the new firing) and 08:00–08:15 (the old
+   firing, still in force until the update completes). If it lands after that
+   day's 08:00 run, the 12:37 firing the same day replays that day's completed
+   results object: no new capture, no new object, no new email.
+4. **Read back.** `get-schedule` shows `cron(37 12 * * ? *)` America/New_York,
+   StartDate `2026-12-18T05:00:00.000Z`, EndDate `2027-01-27T05:00:00.000Z`,
+   ENABLED, no flexible window, target and input unchanged. The `fbs-results`
+   function's `CodeSha256` and runtime pin (Manual, v118) are unchanged.
+5. **Verify** the next 12:37 run: `state: completed`, and it ends before the
+   13:07 weekly run on Mondays and Thursdays. The next three runs after a
+   Wednesday morning update:
+
+   | Firing (ET) | Results token | Postseason capture token |
+   | --- | --- | --- |
+   | Wed Dec 23, 12:37 | `fbs-results-2026-20261223` | `fbs-results-2026-p01-20261223` |
+   | Thu Dec 24, 12:37 | `fbs-results-2026-20261224` | `fbs-results-2026-p01-20261224` |
+   | Fri Dec 25, 12:37 | `fbs-results-2026-20261225` | `fbs-results-2026-p01-20261225` |
+
+**Rollback.** A template-only change set back to `cron(0 8 * * ? *)`. A
+same-day firing at the other time reuses that day's token.
 
 ## Operator access
 

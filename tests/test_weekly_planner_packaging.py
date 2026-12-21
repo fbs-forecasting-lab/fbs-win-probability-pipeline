@@ -114,6 +114,15 @@ class PlannerTemplateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'eight resources'):
                 packager.validate_template()
 
+    def test_packager_refuses_the_old_morning_recurring_expression(self):
+        packager = load_packager()
+        for expression in ('cron(0 9 ? * MON,THU *)', 'cron(0 13 ? * MON,THU *)', 'cron(7 13 ? * MON *)'):
+            broken = json.loads(json.dumps(self.template))
+            broken['Resources']['PostseasonRecurringSchedule']['Properties']['ScheduleExpression'] = expression
+            with self.subTest(expression=expression), patch.object(Path, 'read_text', return_value=json.dumps(broken)):
+                with self.assertRaisesRegex(ValueError, 'identity, expression or state changed'):
+                    packager.validate_template()
+
     def test_every_schedule_date_bound_uses_the_scheduler_millisecond_format(self):
         # EventBridge Scheduler rejects bounds without milliseconds; the 2026-11-28 create rolled back on ...00Z.
         pattern = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
@@ -206,7 +215,7 @@ class PostseasonScheduleTests(unittest.TestCase):
                          ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
                           {'Ref': 'PostseasonFirstRunState'}))
         self.assertEqual((recurring['Name'], recurring['ScheduleExpression'], recurring['State']),
-                         ('fbs-weekly-planner-postseason-monthu', 'cron(0 9 ? * MON,THU *)', {'Ref': 'PostseasonRecurringState'}))
+                         ('fbs-weekly-planner-postseason-monthu', 'cron(7 13 ? * MON,THU *)', {'Ref': 'PostseasonRecurringState'}))
         for props in (first, recurring):
             self.assertEqual((props['ScheduleExpressionTimezone'], props['FlexibleTimeWindow']), ('America/New_York', {'Mode': 'OFF'}))
             self.assertRegex(props['Name'], planner.SCHEDULE_ARN.rsplit('/', 1)[1])
@@ -215,15 +224,19 @@ class PostseasonScheduleTests(unittest.TestCase):
                                ('2026-12-17T19:15', False), ('2026-12-17 19:15:00', False), ('2027-02-01T09:00:00', False)):
             self.assertEqual(re.fullmatch(pattern, value) is not None, allowed, value)
 
-    def test_recurring_schedule_fires_monday_and_thursday_9am_december_21_through_january_25(self):
+    def test_recurring_schedule_fires_monday_and_thursday_1307_december_21_through_january_25(self):
+        # Moved from 09:00 on 2026-12-21: on-the-hour morning CFBD fetches took 13-30 s, afternoon ones ~0.5 s.
         props = self.schedules['PostseasonRecurringSchedule']
         zone = ZoneInfo(props['ScheduleExpressionTimezone'])
         firings = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
         local = [f.astimezone(zone) for f in firings]
         self.assertEqual((local[0].date().isoformat(), local[-1].date().isoformat()), ('2026-12-21', '2027-01-25'))
         self.assertEqual(len(firings), 11)
-        self.assertTrue(all(d.weekday() in (0, 3) and (d.hour, d.minute) == (9, 0) for d in local))
+        self.assertTrue(all(d.weekday() in (0, 3) and (d.hour, d.minute) == (13, 7) for d in local))
         self.assertTrue(all(d.utcoffset() == timedelta(hours=-5) for d in local))
+        self.assertEqual([utc_text(f) for f in firings[-2:]], ['2027-01-21T18:07:00Z', '2027-01-25T18:07:00Z'])
+        self.assertLess(firings[-1] + timedelta(minutes=45), utc(props['EndDate']))
+        self.assertLess(firings[-1] + timedelta(minutes=45), planner.POSTSEASON_WINDOW[1])
         tokens = set()
         for fired in firings:
             with self.subTest(fired=fired):

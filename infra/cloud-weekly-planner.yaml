@@ -262,11 +262,11 @@
       "Type": "AWS::Scheduler::Schedule",
       "Properties": {
         "Name": "fbs-weekly-planner-postseason-monthu",
-        "Description": "Monday and Thursday 09:00 New York postseason firings, December 21, 2026 through January 25, 2027.",
+        "Description": "Monday and Thursday 13:07 New York postseason firings, December 21, 2026 through January 25, 2027.",
         "State": {
           "Ref": "PostseasonRecurringState"
         },
-        "ScheduleExpression": "cron(0 9 ? * MON,THU *)",
+        "ScheduleExpression": "cron(7 13 ? * MON,THU *)",
         "ScheduleExpressionTimezone": "America/New_York",
         "FlexibleTimeWindow": {
           "Mode": "OFF"

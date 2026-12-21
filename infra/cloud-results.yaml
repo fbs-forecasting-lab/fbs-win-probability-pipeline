@@ -41,7 +41,7 @@
         "ENABLED"
       ],
       "Default": "DISABLED",
-      "Description": "State of the daily 08:00 New York results schedule."
+      "Description": "State of the daily 12:37 New York results schedule."
     }
   },
   "Resources": {
@@ -342,11 +342,11 @@
       "Type": "AWS::Scheduler::Schedule",
       "Properties": {
         "Name": "fbs-results-daily",
-        "Description": "Daily 08:00 New York results run, December 18, 2026 through January 26, 2027.",
+        "Description": "Daily 12:37 New York results run, December 18, 2026 through January 26, 2027.",
         "State": {
           "Ref": "ResultsScheduleState"
         },
-        "ScheduleExpression": "cron(0 8 * * ? *)",
+        "ScheduleExpression": "cron(37 12 * * ? *)",
         "ScheduleExpressionTimezone": "America/New_York",
         "FlexibleTimeWindow": {
           "Mode": "OFF"
