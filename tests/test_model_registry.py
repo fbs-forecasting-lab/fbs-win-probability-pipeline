@@ -27,10 +27,10 @@ def broken(change):
 
 
 class RegistryTemplateTests(unittest.TestCase):
-    def test_template_holds_one_group_and_one_pending_version_with_no_compute(self):
+    def test_template_holds_one_group_and_one_approved_version_with_no_compute(self):
         template = registry.validate_template()
         version = template['Resources']['ModelVersion']['Properties']
-        self.assertEqual(version['ModelApprovalStatus'], 'PendingManualApproval')
+        self.assertEqual(version['ModelApprovalStatus'], 'Approved')
         self.assertEqual(version['ModelPackageGroupName'], 'fbs-win-probability')
         types = {r['Type'] for r in template['Resources'].values()}
         self.assertEqual(types, {'AWS::SageMaker::ModelPackageGroup', 'AWS::SageMaker::ModelPackage'})

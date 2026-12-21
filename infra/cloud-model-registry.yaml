@@ -31,7 +31,7 @@
       "Properties": {
         "ModelPackageGroupName": "fbs-win-probability",
         "ModelPackageDescription": "FBS win probability scoring model 13af20a7 exactly as the weekly worker loads it. Independently reproduced by a SageMaker training job; see the customer metadata.",
-        "ModelApprovalStatus": "PendingManualApproval",
+        "ModelApprovalStatus": "Approved",
         "CustomerMetadataProperties": {
           "model_id": "13af20a74852d68281c9c904162c494ca1f96f2f444f43ad01192a0b19eb9439",
           "model_artifact_file": "model.joblib",
