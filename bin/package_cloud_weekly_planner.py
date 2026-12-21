@@ -33,12 +33,16 @@ CONTEXT_INPUT = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_a
 # EventBridge Scheduler accepts StartDate/EndDate only as yyyy-MM-ddTHH:mm:ss.SSSZ (milliseconds required);
 # the first create rolled back on 2026-11-28 UTC because the bounds lacked them.
 SCHEDULER_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
+# The recurring schedule has no StartDate. Scheduler sends the whole schedule on every update and refuses a
+# StartDate more than 5 minutes in the past, so a fixed StartDate made the 2026-12-21 update roll back.
+# Scheduler never fires a missed cron time, so without StartDate the first firing is the next cron time
+# after the update; EndDate still bounds the last one.
 SCHEDULES = {
     'PostseasonFirstSchedule': ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
                                 {'Ref': 'PostseasonFirstRunState'}, None, None, None, 'postseason'),
     'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(7 13 ? * MON,THU *)',
                                     {'Ref': 'PostseasonRecurringState'}, None,
-                                    '2026-12-21T05:00:00.000Z', '2027-01-26T05:00:00.000Z', 'postseason'),
+                                    None, '2027-01-26T05:00:00.000Z', 'postseason'),
 }
 # Retired after they fired or expired (Week 14 proof Nov 30, Week 15 Tuesday Dec 8; the backup never ran).
 # The planner still accepts their firings, but the template must not define them again.

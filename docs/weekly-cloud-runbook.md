@@ -643,17 +643,27 @@ is the same execution.
 | Schedule | Expression (America/New_York) | Fires |
 | --- | --- | --- |
 | `fbs-weekly-planner-postseason-first` | `at(<PostseasonFirstRunTime>)` | once, at the parameter time |
-| `fbs-weekly-planner-postseason-monthu` | `cron(7 13 ? * MON,THU *)`, 2026-12-21 to 2027-01-25 | 11 times, Mondays and Thursdays at 13:07 (cutoff 13:52) |
+| `fbs-weekly-planner-postseason-monthu` | `cron(7 13 ? * MON,THU *)`, no StartDate, EndDate 2027-01-26T05:00Z | 10 times, Thursday, December 24 through Monday, January 25, at 13:07 (cutoff 13:52) |
 
 **Moved out of the morning (decided December 21, 2026).** The Monday/Thursday
 schedule was `cron(0 9 ? * MON,THU *)` (09:00, cutoff 09:45) through the
 Monday, December 21 run. Every CFBD fetch that started on the hour between 07:00
 and 09:00 ET took 13 to 30 seconds (four timed out); every afternoon or evening
 fetch took about 0.5 seconds. The new expression deploys with the planner
-template on Tuesday, December 22 (see [Deploy plan](#deploy-plan)), with the
-same time zone, StartDate and EndDate. The planner needs no code change: the
+template (see [Deploy plan](#deploy-plan)), with the same time zone and EndDate
+and **no StartDate**. The planner needs no code change: the
 cutoff is the firing time plus 45 minutes, the token date is the New York date
 of the firing, and the window check uses only the fixed postseason window.
+
+**Why there is no StartDate.** Scheduler sends the whole schedule on every
+update and refuses a StartDate more than 5 minutes in the past. The first try of
+this change, on December 21 at 13:15 ET, rolled back on the template's fixed
+`2026-12-21T05:00:00.000Z`. The results schedule had the same problem
+(`2026-12-18T05:00:00.000Z`). Both schedules now set only EndDate. Scheduler
+never fires a missed cron time, so the first firing is the next cron time after
+the update completes, and EndDate still bounds the last one. Both packagers
+refuse a StartDate on these schedules and still require EndDate in the
+millisecond format.
 
 | Firing (ET) | Run token | Cutoff (ET / UTC) |
 | --- | --- | --- |
@@ -1431,14 +1441,15 @@ planner does not send, so any firing in between would fail visibly.
      since `ade5314`).
    - `Modify` of `PostseasonRecurringSchedule`: `ScheduleExpression`
      `cron(0 9 ? * MON,THU *)` to `cron(7 13 ? * MON,THU *)` and its
-     description, no replacement. Time zone, StartDate, EndDate, state, target
-     and input are unchanged.
+     description, and `StartDate` removed, no replacement. Time zone, EndDate,
+     state, target and input are unchanged. Execute it only after Monday's
+     13:07 time has passed (that day's 09:00 run used the `20261221` token).
    - The description changes.
    - Nothing else: the function and `PostseasonFirstSchedule` must not appear.
 
    Read back: the role policy; `-monthu` ENABLED with
-   `cron(7 13 ? * MON,THU *)` America/New_York, StartDate
-   `2026-12-21T05:00:00.000Z`, EndDate `2027-01-26T05:00:00.000Z`, next firing
+   `cron(7 13 ? * MON,THU *)` America/New_York, no StartDate, EndDate
+   `2027-01-26T05:00:00.000Z`, next firing
    Thursday, December 24 13:07; `-first` unchanged; the three old
    schedules gone, and the alarm sending ALARM and OK to the topic and reading
    `OK`. The old planner code ignores the new permissions.
@@ -1537,14 +1548,15 @@ Tuesday deploy.
    at its previous value (`CodeKey` stays on the `859da157…` ZIP,
    `ResultsScheduleState` stays ENABLED). Expected: one `Modify` of
    `ResultsSchedule` (`ScheduleExpression` `cron(0 8 * * ? *)` to
-   `cron(37 12 * * ? *)` and its description), no replacement, nothing else.
+   `cron(37 12 * * ? *)`, its description, and `StartDate` removed), no
+   replacement, nothing else.
    Hampton reviews it before it executes.
 3. **When.** Away from 12:30–12:45 (the new firing) and 08:00–08:15 (the old
    firing, still in force until the update completes). If it lands after that
    day's 08:00 run, the 12:37 firing the same day replays that day's completed
    results object: no new capture, no new object, no new email.
 4. **Read back.** `get-schedule` shows `cron(37 12 * * ? *)` America/New_York,
-   StartDate `2026-12-18T05:00:00.000Z`, EndDate `2027-01-27T05:00:00.000Z`,
+   no StartDate, EndDate `2027-01-27T05:00:00.000Z`,
    ENABLED, no flexible window, target and input unchanged. The `fbs-results`
    function's `CodeSha256` and runtime pin (Manual, v118) are unchanged.
 5. **Verify** the next 12:37 run: `state: completed`, and it ends before the

@@ -131,8 +131,10 @@ class TemplateTests(unittest.TestCase):
         module.validate_template()
         original = module.Path.read_text
         changes = {'ScheduleExpression': ['cron(0 8 * * ? *)', 'cron(37 12 * * MON *)'],
-                   'ScheduleExpressionTimezone': ['UTC'], 'StartDate': ['2026-12-18T05:00:00Z'],
-                   'EndDate': ['2027-01-26T05:00:00.000Z'], 'FlexibleTimeWindow': [{'Mode': 'FLEXIBLE', 'MaximumWindowInMinutes': 5}]}
+                   'ScheduleExpressionTimezone': ['UTC'],
+                   'StartDate': ['2026-12-18T05:00:00Z', '2026-12-18T05:00:00.000Z', '2026-12-22T05:00:00.000Z'],
+                   'EndDate': ['2027-01-26T05:00:00.000Z', '2027-01-27T05:00:00Z'],
+                   'FlexibleTimeWindow': [{'Mode': 'FLEXIBLE', 'MaximumWindowInMinutes': 5}]}
         for key, values in changes.items():
             for value in values:
                 broken = template('cloud-results.yaml')
@@ -163,21 +165,25 @@ class TemplateTests(unittest.TestCase):
         for s in notice:  # the Allow and the no-overwrite Deny both cover notice markers
             self.assertIn({'Fn::Sub': 'arn:${AWS::Partition}:s3:::${ProjectBucket}/${ProjectPrefix}/monitoring/alerts/*/notice.json'}, s['Resource'])
 
-    def test_results_schedule_fires_daily_at_1237_new_york_from_dec_18_through_jan_26_and_is_disabled(self):
+    def test_results_schedule_fires_daily_at_1237_new_york_from_dec_22_through_jan_26_and_is_disabled(self):
         # Moved from 08:00 on 2026-12-21: on-the-hour morning CFBD fetches took 13-30 s, afternoon ones ~0.5 s.
+        # No StartDate (Scheduler refuses one more than 5 minutes in the past on update) and no missed-time
+        # firing, so after the December 21 update, made after that day's 12:37, the first firing is Dec 22.
         t = template('cloud-results.yaml')
         self.assertEqual(t['Parameters']['ResultsScheduleState']['Default'], 'DISABLED')
         props = t['Resources']['ResultsSchedule']['Properties']
         self.assertEqual((props['Name'], props['State'], props['ScheduleExpression'], props['ScheduleExpressionTimezone']),
                          ('fbs-results-daily', {'Ref': 'ResultsScheduleState'}, 'cron(37 12 * * ? *)', 'America/New_York'))
+        self.assertNotIn('StartDate', props)
         zone = ZoneInfo(props['ScheduleExpressionTimezone'])
-        start, end = utc(props['StartDate']), utc(props['EndDate'])
+        start, end = utc('2026-12-21T17:37:01Z'), utc(props['EndDate'])
         firings, day = [], start.astimezone(zone).date()
         while (local := datetime(day.year, day.month, day.day, 12, 37, tzinfo=zone)) < end:
             if local >= start:
                 firings.append(local)
             day += timedelta(days=1)
-        self.assertEqual((firings[0].date(), firings[-1].date(), len(firings)), (date(2026, 12, 18), date(2027, 1, 26), 40))
+        self.assertEqual(firings[0], datetime(2026, 12, 22, 12, 37, tzinfo=zone))
+        self.assertEqual((firings[0].date(), firings[-1].date(), len(firings)), (date(2026, 12, 22), date(2027, 1, 26), 36))
         self.assertTrue(all(f.astimezone(timezone.utc).strftime('%H:%M') == '17:37' for f in firings))  # EST all the way
         # The last firing is Tuesday Jan 26, the day after the Jan 25 championship, and its date is LAST_DATE.
         self.assertEqual((firings[-1].date(), firings[-1].weekday()), (cloud_results.LAST_DATE, 1))

@@ -127,16 +127,23 @@ class PlannerTemplateTests(unittest.TestCase):
         # EventBridge Scheduler rejects bounds without milliseconds; the 2026-11-28 create rolled back on ...00Z.
         pattern = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
         bounds = [(n, k, p[k]) for n, p in self.schedules.items() for k in ('StartDate', 'EndDate') if k in p]
-        self.assertEqual(len(bounds), 2)
+        self.assertEqual(bounds, [('PostseasonRecurringSchedule', 'EndDate', '2027-01-26T05:00:00.000Z')])
         for name, key, value in bounds:
             with self.subTest(schedule=name, key=key):
                 self.assertIsNotNone(re.fullmatch(pattern, value), value)
         packager = load_packager()
-        broken = json.loads(json.dumps(self.template))
-        broken['Resources']['PostseasonRecurringSchedule']['Properties']['StartDate'] = '2026-12-21T05:00:00Z'
-        with patch.object(Path, 'read_text', return_value=json.dumps(broken)):
-            with self.assertRaisesRegex(ValueError, 'date bounds'):
-                packager.validate_template()
+        for key, value in (('StartDate', '2026-12-21T05:00:00Z'), ('StartDate', '2026-12-21T05:00:00.000Z'),
+                           ('StartDate', '2026-12-24T05:00:00.000Z'), ('EndDate', '2027-01-26T05:00:00Z')):
+            broken = json.loads(json.dumps(self.template))
+            broken['Resources']['PostseasonRecurringSchedule']['Properties'][key] = value
+            with self.subTest(key=key, value=value), patch.object(Path, 'read_text', return_value=json.dumps(broken)):
+                with self.assertRaisesRegex(ValueError, 'date bounds'):
+                    packager.validate_template()
+
+    def test_recurring_schedule_has_no_start_date(self):
+        # Scheduler refuses an update whose StartDate is more than 5 minutes in the past (the 2026-12-21 update
+        # rolled back on the fixed 2026-12-21T05:00Z), so the schedule is bounded only by its EndDate.
+        self.assertNotIn('StartDate', self.schedules['PostseasonRecurringSchedule'])
 
     def test_target_inputs_carry_only_context_placeholders_and_season_type(self):
         for name, props in self.schedules.items():
@@ -224,14 +231,20 @@ class PostseasonScheduleTests(unittest.TestCase):
                                ('2026-12-17T19:15', False), ('2026-12-17 19:15:00', False), ('2027-02-01T09:00:00', False)):
             self.assertEqual(re.fullmatch(pattern, value) is not None, allowed, value)
 
-    def test_recurring_schedule_fires_monday_and_thursday_1307_december_21_through_january_25(self):
+    def test_recurring_schedule_fires_monday_and_thursday_1307_december_24_through_january_25(self):
         # Moved from 09:00 on 2026-12-21: on-the-hour morning CFBD fetches took 13-30 s, afternoon ones ~0.5 s.
+        # With no StartDate the first firing is the next cron time after the update, which is deployed after the
+        # Monday, December 21 13:07 time has passed (that day's 09:00 run used the 20261221 token).
         props = self.schedules['PostseasonRecurringSchedule']
         zone = ZoneInfo(props['ScheduleExpressionTimezone'])
-        firings = cron_firings(props['ScheduleExpression'], zone, utc(props['StartDate']), utc(props['EndDate']))
+        updated = utc('2026-12-21T18:07:00+00:00')
+        first = utc('2026-12-24T18:07:00+00:00')
+        self.assertEqual(cron_firings(props['ScheduleExpression'], zone, updated + timedelta(seconds=1), first), [])
+        firings = cron_firings(props['ScheduleExpression'], zone, updated + timedelta(seconds=1), utc(props['EndDate']))
         local = [f.astimezone(zone) for f in firings]
-        self.assertEqual((local[0].date().isoformat(), local[-1].date().isoformat()), ('2026-12-21', '2027-01-25'))
-        self.assertEqual(len(firings), 11)
+        self.assertEqual(firings[0], first)
+        self.assertEqual((local[0].date().isoformat(), local[-1].date().isoformat()), ('2026-12-24', '2027-01-25'))
+        self.assertEqual(len(firings), 10)
         self.assertTrue(all(d.weekday() in (0, 3) and (d.hour, d.minute) == (13, 7) for d in local))
         self.assertTrue(all(d.utcoffset() == timedelta(hours=-5) for d in local))
         self.assertEqual([utc_text(f) for f in firings[-2:]], ['2027-01-21T18:07:00Z', '2027-01-25T18:07:00Z'])

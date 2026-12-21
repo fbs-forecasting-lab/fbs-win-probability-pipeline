@@ -351,7 +351,6 @@
         "FlexibleTimeWindow": {
           "Mode": "OFF"
         },
-        "StartDate": "2026-12-18T05:00:00.000Z",
         "EndDate": "2027-01-27T05:00:00.000Z",
         "Target": {
           "Arn": {

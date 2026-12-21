@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -23,8 +24,11 @@ TOPIC={'Ref':'AlertTopicArn'}
 # Daily 12:37 New York (moved from 08:00 on 2026-12-21: morning CFBD fetches took 13-30 s, afternoon ~0.5 s).
 # 12:37 plus the 900 s timeout ends before the 13:07 Monday/Thursday planner firing; the last firing, Jan 26,
 # scores the Jan 25 championship.
+# No StartDate: Scheduler refuses an update whose StartDate is more than 5 minutes in the past, and it never
+# fires a missed cron time, so the first firing is the next 12:37 after the update. EndDate bounds the last.
 RESULTS_SCHEDULE=('fbs-results-daily','cron(37 12 * * ? *)','America/New_York',{'Mode':'OFF'},
-                  '2026-12-18T05:00:00.000Z','2027-01-27T05:00:00.000Z')
+                  None,'2027-01-27T05:00:00.000Z')
+SCHEDULER_DATE=re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
 
 
 def check_alarms(resources):
@@ -51,6 +55,8 @@ def validate_template():
     s=q['ResultsSchedule']['Properties']
     assert tuple(s.get(k) for k in ('Name','ScheduleExpression','ScheduleExpressionTimezone','FlexibleTimeWindow',
                                     'StartDate','EndDate'))==RESULTS_SCHEDULE,'Results schedule identity, time or dates changed.'
+    assert 'StartDate' not in s,'Results schedule must not set a StartDate.'
+    assert SCHEDULER_DATE.fullmatch(s['EndDate']),'Results schedule EndDate must use yyyy-MM-ddTHH:mm:ss.SSSZ.'
     assert q['Results']['Properties']['Timeout']==900
     assert results['Parameters']['ResultsScheduleState']['Default']=='DISABLED'
     assert q['Results']['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
