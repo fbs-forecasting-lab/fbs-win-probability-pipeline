@@ -14,7 +14,7 @@ import boto3
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 from botocore.stub import Stubber
 
-from src.pipeline import weekly_contract
+from src.pipeline import registered_weekly, weekly_contract
 from src.pipeline import weekly_planner as planner
 
 NEW_YORK = ZoneInfo('America/New_York')
@@ -81,18 +81,76 @@ class StubStates:
                 'startDate': datetime(2026, 11, 30, 17, tzinfo=timezone.utc)}
 
 
+REGISTRY_ARN = 'arn:aws:sagemaker:us-east-1:000000000000:model-package/fbs-win-probability/1'
+ARTIFACT = 'e'*64
+
+
+def registry_summary(arn=REGISTRY_ARN, **changes):
+    summary = {'ModelPackageGroupName': 'fbs-win-probability', 'ModelPackageVersion': int(arn.rsplit('/', 1)[1]),
+               'ModelPackageArn': arn, 'CreationTime': datetime(2026, 12, 22, 15, tzinfo=timezone.utc),
+               'ModelPackageStatus': 'Completed', 'ModelApprovalStatus': 'Approved'}
+    summary.update(changes)
+    return summary
+
+
+def registry_detail(arn=REGISTRY_ARN, model_id='a'*64, artifact=ARTIFACT, **changes):
+    detail = {'ModelPackageGroupName': 'fbs-win-probability', 'ModelPackageVersion': int(arn.rsplit('/', 1)[1]),
+              'ModelPackageArn': arn, 'ModelPackageName': 'fbs-win-probability',
+              'CreationTime': datetime(2026, 12, 22, 15, tzinfo=timezone.utc), 'ModelPackageStatus': 'Completed',
+              'ModelPackageStatusDetails': {'ValidationStatuses': []}, 'ModelApprovalStatus': 'Approved',
+              'CustomerMetadataProperties': {'model_id': model_id, 'model_artifact_sha256': artifact, 'holdout_rows': '740'}}
+    detail.update(changes)
+    return detail
+
+
+class StubRegistry:
+    """ListModelPackages filtered to Approved versions, then DescribeModelPackage by ARN."""
+
+    def __init__(self, approved=None, details=None, error=None, pages=None):
+        self.approved = [registry_summary()] if approved is None else approved
+        self.details = details or {}
+        self.error, self.pages, self.calls = error, pages, []
+
+    def list_model_packages(self, **kwargs):
+        self.calls.append(('list', kwargs))
+        if self.error is not None and self.error[0] == 'list':
+            raise self.error[1]
+        if self.pages is not None:
+            return self.pages[len([c for c in self.calls if c[0] == 'list']) - 1]
+        return {'ModelPackageSummaryList': self.approved}
+
+    def describe_model_package(self, **kwargs):
+        self.calls.append(('describe', kwargs))
+        if self.error is not None and self.error[0] == 'describe':
+            raise self.error[1]
+        return self.details.get(kwargs['ModelPackageName'], registry_detail(kwargs['ModelPackageName']))
+
+
+def expected_pin(model_id='a'*64):
+    return {'model_package_group': 'fbs-win-probability', 'model_package_version': 1, 'model_package_arn': REGISTRY_ARN,
+            'model_id': model_id, 'model_artifact_sha256': ARTIFACT}
+
+
+def pinned_model_id(env):
+    return json.loads(env['PINNED_REQUEST'])['model_reference']['model_id']
+
+
 class PlannerCase(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch('requests.sessions.Session.request', side_effect=AssertionError('No HTTP')))
         self.enterContext(patch('botocore.httpsession.URLLib3Session.send', side_effect=AssertionError('No AWS')))
         self.logs = []
 
-    def start(self, event=None, *, now=None, env=None, client=None):
+    def start(self, event=None, *, now=None, env=None, client=None, registry=None):
         event = firing() if event is None else event
+        env = environ() if env is None else env
         self.client = StubStates() if client is None else client
         self.factory = Mock(return_value=self.client)
+        self.registry = StubRegistry(details={REGISTRY_ARN: registry_detail(model_id=pinned_model_id(env))}) \
+            if registry is None else registry
+        self.registry_factory = Mock(return_value=self.registry)
         now = at(event['scheduled_time']) if now is None else now
-        return planner.run(event, environ() if env is None else env, now, self.factory, self.logs.append)
+        return planner.run(event, env, now, self.factory, self.logs.append, registry_factory=self.registry_factory)
 
     def sent(self):
         return json.loads(self.client.calls[-1]['input'])
@@ -276,8 +334,9 @@ class PostseasonTests(PlannerCase):
             'forecast_cutoff': '2026-12-18T01:00:00Z', 'run_token': 'fbs-sched-2026-p01-20261217',
             'history_sources': pinned['history_sources'], 'model_reference': pinned['model_reference'],
             'scoring_source': {'mode': 'capture', 'capture_token': 'fbs-sched-2026-p01-20261217-capture'},
-            'previous_run': None, 'allow_retrospective_demo': True})
-        self.assertEqual(weekly_contract.validate(request), request)
+            'previous_run': None, 'allow_retrospective_demo': True, 'registered_model': expected_pin()})
+        pin, stripped = registered_weekly.read_pin(request)
+        self.assertEqual(weekly_contract.validate(stripped), stripped)
 
     def test_second_firing_on_the_same_date_is_refused_and_a_retry_is_not(self):
         client = StubStates()
@@ -301,10 +360,16 @@ class PostseasonTests(PlannerCase):
                 self.assertIn(message, self.refused(post_firing(scheduled), now=at(scheduled))[0])
 
     def test_regular_firing_bytes_and_log_match_the_base_commit(self):
-        # request_sha256 values produced by weekly_planner.py at 27dd6c3 for the same synthetic firings.
-        self.assertEqual(self.start()['request_sha256'], 'ab560c2584557b6c33c29fcbe4a978f913b83c69b3cd366f418e46b0d052ef14')
-        self.assertEqual(self.start(firing('2026-12-08T12:00:00Z', label='r2'))['request_sha256'],
-                         '6d9ad702fc18b0b2598573f95d7748570666df336467d7866f087de2e70a0894')
+        # request_sha256 values produced by weekly_planner.py at 27dd6c3 for the same synthetic firings. The
+        # request without the registered model pin keeps those bytes; the started request only adds the pin.
+        for event, expected in ((firing(), 'ab560c2584557b6c33c29fcbe4a978f913b83c69b3cd366f418e46b0d052ef14'),
+                                (firing('2026-12-08T12:00:00Z', label='r2'),
+                                 '6d9ad702fc18b0b2598573f95d7748570666df336467d7866f087de2e70a0894')):
+            _, _, body = planner.plan(event, environ(), at(event['scheduled_time']), dict.fromkeys(planner.LOG_FIELDS))
+            self.assertEqual(planner.digest(body.encode()), expected)
+            self.start(event)
+            pin, stripped = registered_weekly.read_pin(self.sent())
+            self.assertEqual((planner.encode(stripped).decode(), pin), (body, expected_pin()))
         self.assertEqual(set(json.loads(self.logs[0])), set(planner.LOG_FIELDS))
         self.assertNotIn('season_type', self.sent())
 
@@ -319,17 +384,19 @@ class ContractTests(PlannerCase):
                       'history_sources': fixture.refs[:5], 'model_reference': fixture.model_ref}
             self.start(env=environ(pinned))
             request = self.sent()
-            self.assertEqual(len(request), 10)
+            self.assertEqual(len(request), 11)
+            pin, request = registered_weekly.read_pin(request)
+            self.assertEqual(pin, expected_pin(fixture.model_ref['model_id']))
             self.assertIsNone(request['previous_run'])
             self.assertEqual(request['scoring_source'], {'mode': 'capture', 'capture_token': 'fbs-sched-2026-w14-capture'})
             self.assertEqual(request['model_reference'], fixture.model_ref)  # the worker's approved-model equality
             self.assertEqual(request['history_sources'], fixture.refs[:5])
             self.assertEqual(weekly_contract.validate(request), request)
-            self.assertEqual(self.client.calls[0]['input'], planner.encode(request).decode())
+            self.assertEqual(self.client.calls[0]['input'], planner.encode(dict(request, registered_model=pin)).decode())
         finally:
             fixture.doCleanups()
 
-    def test_request_has_exactly_the_ten_expected_values(self):
+    def test_request_has_exactly_the_eleven_expected_values(self):
         self.start()
         pinned = synthetic_pinned()
         self.assertEqual(self.sent(), {
@@ -337,7 +404,7 @@ class ContractTests(PlannerCase):
             'run_token': 'fbs-sched-2026-w14', 'history_sources': pinned['history_sources'],
             'model_reference': pinned['model_reference'],
             'scoring_source': {'mode': 'capture', 'capture_token': 'fbs-sched-2026-w14-capture'},
-            'previous_run': None, 'allow_retrospective_demo': True})
+            'previous_run': None, 'allow_retrospective_demo': True, 'registered_model': expected_pin()})
 
     def test_pinned_environment_fits_the_lambda_variable_limit(self):
         values = environ()
@@ -436,14 +503,104 @@ class StartExecutionTests(PlannerCase):
             stub.assert_no_pending_responses()
 
 
+class RegistryTests(PlannerCase):
+    def registry_refused(self, registry, message):
+        with self.assertRaisesRegex(planner.PlannerError, message) as caught:
+            self.start(registry=registry)
+        self.factory.assert_not_called()
+        self.assertEqual(self.client.calls, [])
+        record = json.loads(self.logs[-1])
+        self.assertEqual((record['outcome'], record['execution_arn'], record['model_package_version']), ('refused', None, None))
+        self.assertNotIn('000000000000', str(caught.exception) + record['refusal_reason'])
+        return record
+
+    def test_one_approved_version_is_pinned_into_the_request(self):
+        result = self.start()
+        self.assertEqual(self.sent()['registered_model'], expected_pin())
+        self.assertEqual(self.registry.calls, [
+            ('list', {'ModelPackageGroupName': 'fbs-win-probability', 'ModelApprovalStatus': 'Approved',
+                      'ModelPackageType': 'Versioned', 'MaxResults': 10}),
+            ('describe', {'ModelPackageName': REGISTRY_ARN})])
+        self.assertEqual(json.loads(self.logs[-1])['model_package_version'], 1)
+        self.assertEqual(result['state'], 'started')
+
+    def test_pending_only_or_no_version_is_refused(self):
+        # The listing asks for Approved versions only, so a pending-only group lists nothing.
+        for name in ('pending only', 'none'):
+            with self.subTest(case=name):
+                self.registry_refused(StubRegistry(approved=[]), 'Exactly one Approved model version.*found 0')
+
+    def test_two_approved_versions_are_refused(self):
+        second = REGISTRY_ARN[:-1] + '2'
+        self.registry_refused(StubRegistry(approved=[registry_summary(), registry_summary(second)]), 'found 2')
+        pages = [{'ModelPackageSummaryList': [registry_summary()], 'NextToken': 'next'},
+                 {'ModelPackageSummaryList': [registry_summary(second)]}]
+        self.registry_refused(StubRegistry(pages=pages), 'found 2')
+
+    def test_an_endless_listing_is_refused(self):
+        pages = [{'ModelPackageSummaryList': [], 'NextToken': 'next'}] * planner.MAX_REGISTRY_PAGES
+        self.registry_refused(StubRegistry(pages=pages), 'did not end')
+
+    def test_bad_metadata_is_refused(self):
+        cases = {'missing': registry_detail(CustomerMetadataProperties=None),
+                 'no artifact': registry_detail(CustomerMetadataProperties={'model_id': 'a'*64}),
+                 'upper hex': registry_detail(model_id='A'*64),
+                 'short artifact': registry_detail(artifact='e'*63)}
+        for name, detail in cases.items():
+            with self.subTest(case=name):
+                self.registry_refused(StubRegistry(details={REGISTRY_ARN: detail}), 'lowercase SHA-256 hex')
+        self.registry_refused(StubRegistry(details={REGISTRY_ARN: registry_detail(model_id='d'*64)}),
+                              'differs from the pinned model reference')
+
+    def test_wrong_group_status_or_version_is_refused(self):
+        other = 'arn:aws:sagemaker:us-east-1:000000000000:model-package/other-group/1'
+        self.registry_refused(StubRegistry(approved=[registry_summary(other, ModelPackageGroupName='other-group')]),
+                              'not a version of the fbs-win-probability group')
+        self.registry_refused(StubRegistry(approved=[registry_summary(ModelApprovalStatus='PendingManualApproval')]),
+                              'not a version of the fbs-win-probability group')
+        for change in ({'ModelPackageStatus': 'InProgress'}, {'ModelApprovalStatus': 'Rejected'},
+                       {'ModelPackageVersion': 2}, {'ModelPackageGroupName': 'other-group'}):
+            with self.subTest(change=change):
+                self.registry_refused(StubRegistry(details={REGISTRY_ARN: registry_detail(**change)}),
+                                      'not a completed Approved version')
+
+    def test_lookup_errors_are_refused_without_details(self):
+        errors = [ClientError({'Error': {'Code': code, 'Message': 'private detail'}}, 'ListModelPackages')
+                  for code in ('AccessDeniedException', 'ThrottlingException', 'ValidationException')]
+        errors += [EndpointConnectionError(endpoint_url='https://api.sagemaker.invalid'), RuntimeError('private detail')]
+        for error in errors:
+            for step in ('list', 'describe'):
+                with self.subTest(error=type(error).__name__, step=step):
+                    record = self.registry_refused(StubRegistry(error=(step, error)), 'Model registry lookup failed')
+                    self.assertNotIn('private detail', record['refusal_reason'])
+        self.registry_refused(StubRegistry(pages=[None]), 'malformed')
+
+    def test_no_registry_client_is_refused(self):
+        with self.assertRaisesRegex(planner.PlannerError, 'No model registry client'):
+            planner.run(firing(), environ(), at('2026-11-30T17:00:00Z'), Mock(side_effect=AssertionError), self.logs.append)
+
+    def test_real_botocore_registry_parameters(self):
+        client = boto3.client('sagemaker', region_name='us-east-1', aws_access_key_id='synthetic',
+                              aws_secret_access_key='synthetic', config=planner.CLIENT_CONFIG)
+        with Stubber(client) as stub:
+            stub.add_response('list_model_packages', {'ModelPackageSummaryList': [registry_summary()]},
+                              {'ModelPackageGroupName': 'fbs-win-probability', 'ModelApprovalStatus': 'Approved',
+                               'ModelPackageType': 'Versioned', 'MaxResults': 10})
+            stub.add_response('describe_model_package', registry_detail(), {'ModelPackageName': REGISTRY_ARN})
+            self.assertEqual(planner.registered_model(client, 'a'*64), expected_pin())
+            stub.assert_no_pending_responses()
+
+
 class HandlerTests(PlannerCase):
     def test_handler_creates_one_client_after_validation_and_logs_one_line(self):
         with (patch.dict(os.environ, environ(), clear=True),
               patch.object(planner, 'utcnow', return_value=at('2026-11-30T17:00:05Z')),
-              patch.object(planner.boto3, 'client', return_value=StubStates()) as client,
+              patch.object(planner.boto3, 'client', side_effect=lambda service, config: {
+                  'stepfunctions': StubStates(), 'sagemaker': StubRegistry()}[service]) as client,
               redirect_stdout(io.StringIO()) as output):
             result = planner.handler(firing(), None)
-        client.assert_called_once_with('stepfunctions', config=planner.CLIENT_CONFIG)
+        self.assertEqual(client.call_args_list, [(('sagemaker',), {'config': planner.CLIENT_CONFIG}),
+                                                 (('stepfunctions',), {'config': planner.CLIENT_CONFIG})])
         lines = output.getvalue().splitlines()
         self.assertEqual(len(lines), 1)
         record = json.loads(lines[0])
@@ -451,10 +608,10 @@ class HandlerTests(PlannerCase):
         self.assertEqual(record, {
             'outcome': 'started', 'scheduled_time': '2026-11-30T17:00:00Z', 'schedule_arn': SCHEDULE,
             'scheduler_execution_id': 'd32c5kddcf5bb8c3', 'attempt': 1, 'label': None, 'week': 14,
-            'run_token': 'fbs-sched-2026-w14', 'forecast_cutoff': '2026-11-30T17:45:00Z',
+            'run_token': 'fbs-sched-2026-w14', 'forecast_cutoff': '2026-11-30T17:45:00Z', 'model_package_version': 1,
             'request_sha256': result['request_sha256'], 'execution_arn': execution_arn('fbs-sched-2026-w14'),
             'refusal_reason': None})
-        for value in ('a'*64, 'b'*64, 'c'*64, 'synthetic', 'manifest.json'):
+        for value in ('a'*64, 'b'*64, 'c'*64, ARTIFACT, 'model-package', 'synthetic', 'manifest.json'):
             self.assertNotIn(value, lines[0])
 
     def test_refusal_log_never_echoes_unvalidated_values(self):

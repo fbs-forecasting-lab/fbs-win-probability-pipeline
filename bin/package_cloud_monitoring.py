@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -17,9 +18,17 @@ weekly=importlib.util.module_from_spec(spec);spec.loader.exec_module(weekly)
 BASE_SOURCE_FILES=(*weekly.SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in
     ('monitor_contract','monitoring_metrics','monitor_storage','monitoring_view','cloud_monitoring','cloud_review','alert_notice')))
 SOURCE_FILES=(*BASE_SOURCE_FILES,*(f'src/pipeline/{n}.py' for n in ('results','cloud_results')))
-# Python 3.14.10 (python:3.14.mainline.v118): the model claim check compares the training Python version.
-RUNTIME_PIN={'UpdateRuntimeOn':'Manual','RuntimeVersionArn':'arn:aws:lambda:us-east-1::runtime:eaebdc1115476ede1dce9876df554dcaaae527c20c43bd19bfeaa754e9eafb4d'}
+# Python 3.14.10 (python:3.14.mainline.v118); defined once in the weekly packager.
+RUNTIME_PIN=weekly.RUNTIME_PIN
 TOPIC={'Ref':'AlertTopicArn'}
+# Daily 12:37 New York (moved from 08:00 on 2026-12-21: morning CFBD fetches took 13-30 s, afternoon ~0.5 s).
+# 12:37 plus the 900 s timeout ends before the 13:07 Monday/Thursday planner firing; the last firing, Jan 26,
+# scores the Jan 25 championship.
+# No StartDate: Scheduler refuses an update whose StartDate is more than 5 minutes in the past, and it never
+# fires a missed cron time, so the first firing is the next 12:37 after the update. EndDate bounds the last.
+RESULTS_SCHEDULE=('fbs-results-daily','cron(37 12 * * ? *)','America/New_York',{'Mode':'OFF'},
+                  None,'2027-01-27T05:00:00.000Z')
+SCHEDULER_DATE=re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
 
 
 def check_alarms(resources):
@@ -33,6 +42,9 @@ def validate_template():
     template=json.loads((ROOT/'infra/cloud-monitoring.yaml').read_text());r=template['Resources']
     assert len(r)==14 and r['RunEndRule']['Properties']['State']=={'Ref':'RunEndRuleState'}
     assert template['Parameters']['RunEndRuleState']['Default']=='DISABLED'
+    # Suppression of reviewed repeat warnings starts empty; it is set only by a reviewed parameter change.
+    assert template['Parameters']['ReviewedWarnings']['Default']=='[]'
+    assert r['Monitor']['Properties']['Environment']['Variables']['REVIEWED_WARNINGS']=={'Ref':'ReviewedWarnings'}
     for n in ('Monitor','Review'):
         assert r[n]['Properties']['Runtime']=='python3.14' and r[n]['Properties']['ReservedConcurrentExecutions']==1
         assert r[n]['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
@@ -40,6 +52,12 @@ def validate_template():
     check_alarms(r)
     results=json.loads((ROOT/'infra/cloud-results.yaml').read_text());q=results['Resources']
     assert len(q)==7 and q['ResultsSchedule']['Properties']['State']=={'Ref':'ResultsScheduleState'}
+    s=q['ResultsSchedule']['Properties']
+    assert tuple(s.get(k) for k in ('Name','ScheduleExpression','ScheduleExpressionTimezone','FlexibleTimeWindow',
+                                    'StartDate','EndDate'))==RESULTS_SCHEDULE,'Results schedule identity, time or dates changed.'
+    assert 'StartDate' not in s,'Results schedule must not set a StartDate.'
+    assert SCHEDULER_DATE.fullmatch(s['EndDate']),'Results schedule EndDate must use yyyy-MM-ddTHH:mm:ss.SSSZ.'
+    assert q['Results']['Properties']['Timeout']==900
     assert results['Parameters']['ResultsScheduleState']['Default']=='DISABLED'
     assert q['Results']['Properties']['RuntimeManagementConfig']==RUNTIME_PIN
     assert q['Results']['Properties']['Handler']=='src.pipeline.cloud_results.handler'

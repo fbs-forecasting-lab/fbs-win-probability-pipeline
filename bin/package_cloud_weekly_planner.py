@@ -22,9 +22,6 @@ RESOURCES = {
     'Planner': 'AWS::Lambda::Function',
     'PlannerAsync': 'AWS::Lambda::EventInvokeConfig',
     'ScheduleRole': 'AWS::IAM::Role',
-    'Week14ProofSchedule': 'AWS::Scheduler::Schedule',
-    'Week14BackupSchedule': 'AWS::Scheduler::Schedule',
-    'TuesdaySchedule': 'AWS::Scheduler::Schedule',
     'PostseasonFirstSchedule': 'AWS::Scheduler::Schedule',
     'PostseasonRecurringSchedule': 'AWS::Scheduler::Schedule',
     'PlannerErrorsAlarm': 'AWS::CloudWatch::Alarm',
@@ -36,19 +33,23 @@ CONTEXT_INPUT = {'scheduled_time': '<aws.scheduler.scheduled-time>', 'schedule_a
 # EventBridge Scheduler accepts StartDate/EndDate only as yyyy-MM-ddTHH:mm:ss.SSSZ (milliseconds required);
 # the first create rolled back on 2026-11-28 UTC because the bounds lacked them.
 SCHEDULER_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z')
+# The recurring schedule has no StartDate. Scheduler sends the whole schedule on every update and refuses a
+# StartDate more than 5 minutes in the past, so a fixed StartDate made the 2026-12-21 update roll back.
+# Scheduler never fires a missed cron time, so without StartDate the first firing is the next cron time
+# after the update; EndDate still bounds the last one.
 SCHEDULES = {
-    'Week14ProofSchedule': ('fbs-weekly-planner-week14-proof', 'at(2026-11-30T12:00:00)', 'ENABLED', None, None, None, None),
-    'Week14BackupSchedule': ('fbs-weekly-planner-week14-backup', 'at(2026-11-30T15:00:00)', 'DISABLED', 'r2', None, None, None),
-    'TuesdaySchedule': ('fbs-weekly-planner-tuesday', 'cron(0 7 ? * TUE *)', 'ENABLED', None,
-                        '2026-12-02T05:00:00.000Z', '2026-12-09T05:00:00.000Z', None),
     'PostseasonFirstSchedule': ('fbs-weekly-planner-postseason-first', {'Fn::Sub': 'at(${PostseasonFirstRunTime})'},
                                 {'Ref': 'PostseasonFirstRunState'}, None, None, None, 'postseason'),
-    'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(0 9 ? * MON,THU *)',
+    'PostseasonRecurringSchedule': ('fbs-weekly-planner-postseason-monthu', 'cron(7 13 ? * MON,THU *)',
                                     {'Ref': 'PostseasonRecurringState'}, None,
-                                    '2026-12-21T05:00:00.000Z', '2027-01-26T05:00:00.000Z', 'postseason'),
+                                    None, '2027-01-26T05:00:00.000Z', 'postseason'),
 }
+# Retired after they fired or expired (Week 14 proof Nov 30, Week 15 Tuesday Dec 8; the backup never ran).
+# The planner still accepts their firings, but the template must not define them again.
+RETIRED_SCHEDULES = frozenset({'Week14ProofSchedule', 'Week14BackupSchedule', 'TuesdaySchedule'})
 POSTSEASON_PARAMETERS = {'PostseasonFirstRunState', 'PostseasonRecurringState'}
-ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents'},
+ROLE_ACTIONS = {'PlannerRole': {'states:StartExecution', 'logs:CreateLogStream', 'logs:PutLogEvents',
+                                'sagemaker:ListModelPackages', 'sagemaker:DescribeModelPackage'},
                 'ScheduleRole': {'lambda:InvokeFunction'}}
 
 
@@ -67,7 +68,8 @@ def validate_template():
     """Local structure and policy invariants; not CloudFormation service validation."""
     template = json.loads((ROOT/TEMPLATE).read_text())
     resources = template['Resources']
-    check({n: r['Type'] for n, r in resources.items()} == RESOURCES, 'Planner stack must have exactly eleven resources.')
+    check({n: r['Type'] for n, r in resources.items()} == RESOURCES, 'Planner stack must have exactly eight resources.')
+    check(not RETIRED_SCHEDULES & set(resources), 'Retired Week 14/15 schedules must not be redefined.')
     parameters = template['Parameters']
     for name in POSTSEASON_PARAMETERS:
         check(parameters[name].get('Default') == 'DISABLED' and parameters[name].get('AllowedValues') == ['DISABLED', 'ENABLED'],
@@ -106,6 +108,13 @@ def validate_template():
     for role, expected in ROLE_ACTIONS.items():
         actions = {a for s in allowed_statements(resources[role]) for a in s['Action']}
         check(actions == expected, f'{role} actions changed.')
+    registry = {tuple(s['Action']): s['Resource'] for s in allowed_statements(resources['PlannerRole'])
+                if s['Action'][0].startswith('sagemaker:')}
+    # ListModelPackages has no resource-level scope (Service Authorization Reference), so it needs "*";
+    # the group is chosen by the request filter. DescribeModelPackage is scoped to this group's versions.
+    check(registry == {('sagemaker:ListModelPackages',): '*', ('sagemaker:DescribeModelPackage',): {'Fn::Sub':
+          'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:model-package/fbs-win-probability/*'}},
+          'Planner registry permissions must be read-only and scoped to the fbs-win-probability group.')
     return template
 
 

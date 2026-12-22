@@ -3,8 +3,10 @@
 The planner never looks up a "latest" week, source or model. A regular firing
 selects a week only from the fixed UTC table below; a postseason firing (input
 season_type "postseason") selects postseason week 1 inside the fixed postseason
-window. Every other request field is pinned at deployment. All input is
-validated before any AWS client exists, and each invocation attempts at most
+window. Every other request field is pinned at deployment, except the registered
+model pin, which is read at plan time from the one Approved version in the
+fbs-win-probability Model Registry group and must name the pinned model. All input
+is validated before any AWS client exists, and each invocation attempts at most
 one StartExecution. Every refusal raises, so the
 asynchronous invocation fails visibly and nothing chooses a new identity.
 
@@ -57,7 +59,10 @@ MODEL_FIELDS = frozenset({'model_id', 'training_token_sha256', 'training_receipt
 HISTORY_SEASONS = (2021, 2022, 2023, 2024, 2025)
 SEASON_TYPES = ('postseason',)  # Omit season_type for a regular-season firing.
 LOG_FIELDS = ('outcome', 'scheduled_time', 'schedule_arn', 'scheduler_execution_id', 'attempt', 'label', 'week',
-              'run_token', 'forecast_cutoff', 'request_sha256', 'execution_arn', 'refusal_reason')
+              'run_token', 'forecast_cutoff', 'model_package_version', 'request_sha256', 'execution_arn', 'refusal_reason')
+MODEL_PACKAGE_GROUP = 'fbs-win-probability'
+REGISTERED_FIELDS = ('model_package_group', 'model_package_version', 'model_package_arn', 'model_id', 'model_artifact_sha256')
+MAX_REGISTRY_PAGES = 5
 
 # Explicit [0-9] classes: a bare \d would also accept non-ASCII digits. Hours stop at 23
 # because fromisoformat would otherwise read T24:00:00 as the next day's midnight.
@@ -69,6 +74,8 @@ TOKEN = r'[a-z0-9][a-z0-9-]{7,63}'
 LABEL = r'[a-z0-9]{1,8}'
 HEX = r'[0-9a-f]{64}'
 MANIFEST = r'[0-9a-f]{32}\.manifest\.json'
+MODEL_PACKAGE_ARN = (r'arn:aws(-[a-z]+)*:sagemaker:[a-z0-9-]{1,32}:[0-9]{12}:model-package/fbs-win-probability/'
+                     r'(?P<version>[1-9][0-9]{0,5})')
 MAX_EXECUTION_NAME = 80
 
 # One attempt only: a repeated StartExecution is never sent behind the caller's back.
@@ -247,7 +254,18 @@ def read_state_machine(arn):
 
 
 def plan(event, environ, now, record):
-    """Validate everything and return (state machine ARN, execution name, input string); no AWS calls."""
+    """Validate everything and return (state machine ARN, execution name, input string); no AWS calls.
+
+    The input string has no registered model pin; run() adds the pin after its registry lookup.
+    """
+    machine, run, request = plan_request(event, environ, now, record)
+    body = encode(request)
+    record['request_sha256'] = digest(body)
+    return machine, run, body.decode()
+
+
+def plan_request(event, environ, now, record):
+    """Validate everything and return (state machine ARN, execution name, request without the pin); no AWS calls."""
     scheduled, label, season_type = read_event(event, record)
     if season_type == 'postseason':
         week, date = POSTSEASON_WEEK, postseason_date(scheduled)
@@ -271,9 +289,53 @@ def plan(event, environ, now, record):
                'previous_run': None, 'allow_retrospective_demo': True}
     if season_type == 'postseason':
         request['season_type'] = 'postseason'
-    body = encode(request)
-    record['request_sha256'] = digest(body)
-    return machine, run, body.decode()
+    return machine, run, request
+
+
+def registered_model(client, model_id):
+    """Return the pin of the one Approved fbs-win-probability version; refuse unless it names model_id.
+
+    Fail closed: an error, zero or several Approved versions, an incomplete version or missing or malformed
+    metadata all raise, so no execution starts and the planner Errors alarm fires. There is no fallback.
+    """
+    summaries, token = [], None
+    for _ in range(MAX_REGISTRY_PAGES):
+        request = {'ModelPackageGroupName': MODEL_PACKAGE_GROUP, 'ModelApprovalStatus': 'Approved',
+                   'ModelPackageType': 'Versioned', 'MaxResults': 10}
+        if token is not None:
+            request['NextToken'] = token
+        page = client.list_model_packages(**request)
+        listed = page.get('ModelPackageSummaryList') if isinstance(page, dict) else None
+        if not isinstance(listed, list):
+            raise PlannerError('Model registry listing is malformed; no execution is started.')
+        summaries += listed
+        token = page.get('NextToken')
+        if not token:
+            break
+    else:
+        raise PlannerError('Model registry listing did not end; no execution is started.')
+    if len(summaries) != 1:
+        raise PlannerError(f'Exactly one Approved model version is required in {MODEL_PACKAGE_GROUP}; '
+                           f'found {len(summaries)}. No execution is started.')
+    summary = summaries[0]
+    arn = summary.get('ModelPackageArn') if isinstance(summary, dict) else None
+    match = re.fullmatch(MODEL_PACKAGE_ARN, arn) if isinstance(arn, str) else None
+    if (match is None or summary.get('ModelApprovalStatus') != 'Approved'
+            or summary.get('ModelPackageGroupName') != MODEL_PACKAGE_GROUP):
+        raise PlannerError('The Approved registry entry is not a version of the fbs-win-probability group.')
+    version = int(match.group('version'))
+    detail = client.describe_model_package(ModelPackageName=arn)
+    if (not isinstance(detail, dict) or detail.get('ModelPackageArn') != arn
+            or detail.get('ModelPackageGroupName') != MODEL_PACKAGE_GROUP or detail.get('ModelPackageVersion') != version
+            or detail.get('ModelApprovalStatus') != 'Approved' or detail.get('ModelPackageStatus') != 'Completed'):
+        raise PlannerError('The registry version is not a completed Approved version; no execution is started.')
+    metadata = detail.get('CustomerMetadataProperties')
+    values = [metadata.get(name) if isinstance(metadata, dict) else None for name in ('model_id', 'model_artifact_sha256')]
+    if not all(isinstance(value, str) and re.fullmatch(HEX, value) for value in values):
+        raise PlannerError('Registry metadata must carry model_id and model_artifact_sha256 as lowercase SHA-256 hex.')
+    if values[0] != model_id:
+        raise PlannerError('The Approved registry model differs from the pinned model reference; no execution is started.')
+    return dict(zip(REGISTERED_FIELDS, (MODEL_PACKAGE_GROUP, version, arn, *values)))
 
 
 def _error_code(exc):
@@ -283,11 +345,23 @@ def _error_code(exc):
     return code if isinstance(code, str) and re.fullmatch(r'[A-Za-z0-9.]{1,64}', code) else type(exc).__name__
 
 
-def run(event, environ, now, client_factory, log=print):
-    """Plan, then create one client and send exactly one StartExecution. Log one JSON line; raise on any refusal."""
+def run(event, environ, now, client_factory, log=print, registry_factory=None):
+    """Plan, read the registry pin, then send exactly one StartExecution. Log one JSON line; raise on any refusal."""
     record = dict.fromkeys(LOG_FIELDS)
     try:
-        machine, name, body = plan(event, environ, now, record)
+        machine, name, request = plan_request(event, environ, now, record)
+        if registry_factory is None:
+            raise PlannerError('No model registry client is configured; no execution is started.')
+        try:
+            pin = registered_model(registry_factory(), request['model_reference']['model_id'])
+        except PlannerError:
+            raise
+        except Exception as exc:
+            raise PlannerError(f'Model registry lookup failed ({_error_code(exc)}); no execution is started.') from None
+        request['registered_model'] = pin
+        record['model_package_version'] = pin['model_package_version']
+        body = encode(request).decode()
+        record['request_sha256'] = digest(body.encode())
         client = client_factory()
         try:
             response = client.start_execution(stateMachineArn=machine, name=name, input=body)
@@ -316,4 +390,5 @@ def run(event, environ, now, client_factory, log=print):
 
 
 def handler(event, context):
-    return run(event, os.environ, utcnow(), lambda: boto3.client('stepfunctions', config=CLIENT_CONFIG))
+    return run(event, os.environ, utcnow(), lambda: boto3.client('stepfunctions', config=CLIENT_CONFIG),
+               registry_factory=lambda: boto3.client('sagemaker', config=CLIENT_CONFIG))

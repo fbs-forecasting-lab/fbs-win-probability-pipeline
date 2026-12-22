@@ -41,7 +41,7 @@ do not bypass loading checks, update predecessors or refit to force compatibilit
 
 Worker reads are limited to project raw/capture history, its weekly ledger, the
 explicit protected model/claim/completion and original approved dataset/preparation.
-Only `initial-demo/weekly/runs/` permits worker writes, with conditional creation.
+Only `<prefix>/weekly/runs/` permits worker writes, with conditional creation.
 Only the existing ingestion function can be invoked. No secret access, model/data
 overwrite, deletion, bucket-setting mutation, Athena query or training permission
 is added. Prefix-conditioned list probes cover weekly/ingestion ledgers and the
@@ -81,7 +81,7 @@ The original ignored proposal and approval hashes remain in
 template, call trace and IAM simulations are in
 `data/processed/pm05c-recovery-20261120/`. Exact account/bucket/profile,
 parameters, reviewed artifact location and six smoke events are private there.
-Artifact key: `initial-demo/cloud-artifacts/cloud-weekly/<ZIP_SHA256>.zip` in
+Artifact key: `<prefix>/cloud-artifacts/cloud-weekly/<ZIP_SHA256>.zip` in
 `<FBS_S3_BUCKET>`. The schedule stays disabled. No existing resource/permission
 changes were made beyond the approved worker raw-listing correction. For future
 approved work, recompute proposal/template/ZIP/dependency/implementation
@@ -643,7 +643,46 @@ is the same execution.
 | Schedule | Expression (America/New_York) | Fires |
 | --- | --- | --- |
 | `fbs-weekly-planner-postseason-first` | `at(<PostseasonFirstRunTime>)` | once, at the parameter time |
-| `fbs-weekly-planner-postseason-monthu` | `cron(0 9 ? * MON,THU *)`, 2026-12-21 to 2027-01-25 | 11 times, Mondays and Thursdays at 09:00 |
+| `fbs-weekly-planner-postseason-monthu` | `cron(7 13 ? * MON,THU *)`, no StartDate, EndDate 2027-01-26T05:00Z | 10 times, Thursday, December 24 through Monday, January 25, at 13:07 (cutoff 13:52) |
+
+**Moved out of the morning (decided December 21, 2026).** The Monday/Thursday
+schedule was `cron(0 9 ? * MON,THU *)` (09:00, cutoff 09:45) through the
+Monday, December 21 run. Every CFBD fetch that started on the hour between 07:00
+and 09:00 ET took 13 to 30 seconds (four timed out); every afternoon or evening
+fetch took about 0.5 seconds. The new expression deploys with the planner
+template (see [Deploy plan](#deploy-plan)), with the same time zone and EndDate
+and **no StartDate**. The planner needs no code change: the
+cutoff is the firing time plus 45 minutes, the token date is the New York date
+of the firing, and the window check uses only the fixed postseason window.
+
+**Why there is no StartDate.** Scheduler sends the whole schedule on every
+update and refuses a StartDate more than 5 minutes in the past. The first try of
+this change, on December 21 at 13:15 ET, rolled back on the template's fixed
+`2026-12-21T05:00:00.000Z`. The results schedule had the same problem
+(`2026-12-18T05:00:00.000Z`). Both schedules now set only EndDate. Scheduler
+never fires a missed cron time, so the first firing is the next cron time after
+the update completes, and EndDate still bounds the last one. Both packagers
+refuse a StartDate on these schedules and still require EndDate in the
+millisecond format.
+
+| Firing (ET) | Run token | Cutoff (ET / UTC) |
+| --- | --- | --- |
+| Thu Dec 24, 13:07 | `fbs-sched-2026-p01-20261224` | 13:52 / 18:52Z |
+| Mon Dec 28, 13:07 | `fbs-sched-2026-p01-20261228` | 13:52 / 18:52Z |
+| Thu Dec 31, 13:07 | `fbs-sched-2026-p01-20261231` | 13:52 / 18:52Z |
+| Mon Jan 4, 13:07 | `fbs-sched-2026-p01-20270104` | 13:52 / 18:52Z |
+| Thu Jan 7, 13:07 | `fbs-sched-2026-p01-20270107` | 13:52 / 18:52Z |
+| Mon Jan 11, 13:07 | `fbs-sched-2026-p01-20270111` | 13:52 / 18:52Z |
+| Thu Jan 14, 13:07 | `fbs-sched-2026-p01-20270114` | 13:52 / 18:52Z |
+| Mon Jan 18, 13:07 | `fbs-sched-2026-p01-20270118` | 13:52 / 18:52Z |
+| Thu Jan 21, 13:07 | `fbs-sched-2026-p01-20270121` | 13:52 / 18:52Z |
+| Mon Jan 25, 13:07 | `fbs-sched-2026-p01-20270125` | 13:52 / 18:52Z |
+
+The last cutoff, 2027-01-25T18:52Z, is before both the schedule's EndDate
+(2027-01-26T05:00Z) and the end of the planner's postseason window
+(2027-01-26T08:00Z). A game that kicks off on a firing day between 09:45 and
+13:52 ET is no longer re-forecast that day; its latest forecast stored before
+kickoff comes from the previous run.
 
 ### Repeated forecasts
 
@@ -721,18 +760,19 @@ The pin survived the stack update. The planner and ingestion functions started
 on `v120` that day, so a newer runtime exists.
 
 - The pin was made **outside CloudFormation** (`PutRuntimeManagementConfig`).
-  `infra/cloud-weekly.yaml` still says `FunctionUpdate`.
+  `infra/cloud-weekly.yaml` still said `FunctionUpdate` until December 21.
 - Any future update of the `fbs-weekly-pipeline` stack must carry the pin. Read
   the runtime management config before and after the update; it must stay Manual
   on `v118`.
-- Follow-up: put the pin into the template.
+- The pin has been in the template since the December 21 deploy; see [Model registry and pins](#model-registry-and-pins).
+  That change also moves the worker's handler to the registered-model entry point.
 
 **Schedule state after the run.**
 
 | Schedule | State |
 | --- | --- |
 | `fbs-weekly-planner-postseason-first` | ENABLED (at 2026-12-17T16:30:00 ET; has fired) |
-| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 |
+| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 (moved to 13:07 ET on December 21, after that day's run) |
 | `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
 
 ## Monitoring, alerts and results
@@ -748,16 +788,23 @@ run. An alert means a person investigates.
 | --- | --- | --- |
 | Alert topic `fbs-pipeline-alerts`, one email subscription | Always on once the address is confirmed | `fbs-pipeline-alerts` (`infra/cloud-alerts.yaml`) |
 | Monitoring (`fbs-pipeline-monitoring`) | After every `fbs-weekly-pipeline` execution ends: SUCCEEDED, FAILED, TIMED_OUT or ABORTED (rule `fbs-monitoring-after-run`, parameter `RunEndRuleState`, default DISABLED) | monitoring (`infra/cloud-monitoring.yaml`) |
-| Results (`fbs-results`) | Daily at 08:00 New York, December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
+| Results (`fbs-results`) | Daily at 12:37 New York (08:00 through December 21), December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
 | Six alarms | Weekly execution failures and timeouts; errors in the monitoring, review, planner and results functions | monitoring, planner, results |
 
-The postseason weekly runs fire at 09:00 on Mondays and Thursdays, so the 08:00
-results job finishes before them. This matters because the ingestion function
-allows one invocation at a time.
+The postseason weekly runs fire at 13:07 on Mondays and Thursdays. The 12:37
+results job finishes before them: its 900-second timeout ends it by 12:52. This
+matters because the ingestion function allows one invocation at a time. The last results firing, Tuesday, January 26
+at 12:37, captures the January 25 championship's final score; its date is the
+job's last date, and it reads every planner run through
+`fbs-sched-2026-p01-20270125`. The results code has no fixed time of day: the
+token date is the New York date of the firing, `as_of` is the claim's clock
+time, and a same-day weekly run (13:07) is stored after `as_of`, so the next
+day's run picks it up, as before.
 
 The weekly worker's stack owns no alarm and needs no change, so this work does
-not update it. Its runtime pin is still set outside CloudFormation (see
-[First postseason run](#first-postseason-run-2026-12-17)).
+not update it. Its runtime pin was first set outside CloudFormation (see
+[First postseason run](#first-postseason-run-2026-12-17)) and is now in its
+template; see [Model registry and pins](#model-registry-and-pins).
 
 ### Runtime pins
 
@@ -1082,8 +1129,8 @@ games scored as a pass.
 | Item | State |
 | --- | --- |
 | Rule `fbs-monitoring-after-run` | **ENABLED** (parameter-only update; target `fbs-pipeline-monitoring`) |
-| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET |
-| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET) |
+| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET (moved to 12:37 ET on December 21) |
+| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET; moved to 13:07 ET on December 21) |
 
 **Email delivery.** The alarm test forced `fbs-results-errors` to ALARM at
 20:34:40 ET with a test reason; it returned to OK at 20:35:22 ET. Hampton
@@ -1092,7 +1139,536 @@ one OK email when it was created (20:25 ET).
 
 **Next change.** The planner alarm (wiring `fbs-weekly-planner-errors` to the
 topic) and the weekly worker's runtime pin (still set outside CloudFormation)
-move into templates in the next change.
+move into templates in the next change, together with the Model Registry and the
+registered model pin. See
+[Model registry and pins](#model-registry-and-pins).
+
+## Model registry and pins
+
+Built offline on `feature/model-registry` (December 17–18, 2026; redacted evidence
+in ignored `data/processed/phase2b2-offline/`) and deployed on December 21, 2026
+(see [Deployment record (registry and pins)](#deployment-record-registry-and-pins)).
+
+| Piece | State |
+| --- | --- |
+| Model Registry stack `infra/cloud-model-registry.yaml` (group `fbs-win-probability`, one version of model `13af20a7…`) | Deployed; version 1 `Approved` |
+| Planner model pin (registry lookup at plan time, fail closed) | Deployed |
+| Worker pin check (entry point `src.pipeline.registered_weekly.handler`) | Deployed |
+| Weekly worker runtime pin in `infra/cloud-weekly.yaml` | Deployed |
+| Retire the Week 14/15 schedules from `infra/cloud-weekly-planner.yaml` | Deployed |
+| Review closing reason `expected_change` | Deployed |
+| Skip emails for reviewed repeat warnings (`ReviewedWarnings`) | Deployed; set to the December 17 drift review |
+| Human review of the December 17 drift warnings | Recorded December 21 (19:11 ET) |
+
+### SageMaker job versus the approved model
+
+The November 22 job `fbs-final-training-20261121` (archive SHA-256
+`05b53455…`) and the approved model `13af20a7…`, as the weekly worker loads it,
+were both loaded under Python 3.14.10 with the trusted loaders and scored on the
+same rows.
+
+| Check | Result |
+| --- | --- |
+| SageMaker model ID equals `13af20a7…` | **No.** The pipeline's model ID hashes a Lambda training request (training token, dataset, preparation selection and receipt) with the training implementation. The SageMaker job has no such request; its identity is the separate `managed_model_id` scheme. |
+| 2025 holdout (740 rows) | max absolute difference 2.22e-16; **115 rows differ** |
+| First postseason run (36 rows) | max absolute difference 1.11e-16; **10 rows differ** |
+| Rows differing at 4 decimals | 0 of 776 |
+| Fitted parameters | scaler means and scales, intercept and iteration count identical; the three logistic coefficients differ by at most 1.1e-16 (the last bit) |
+| Holdout Brier / log loss / accuracy | identical to every digit (0.21061287148858282 / 0.6096025525960278 / 0.6648648648648648) |
+| Verdict | **FAIL** under the exact-equality rule (evidence `task1-equality.json`, SHA-256 `8f4d0c77…`) |
+
+The two fits ran on different machines, and their floating-point arithmetic
+differs in the last bit, so the `model.joblib` files differ. **Decision
+(Hampton, December 17):** register the approved model exactly as the worker
+loads it. The SageMaker job is recorded only as evidence: the model was
+independently reproduced by a SageMaker training job.
+
+### Model Registry stack
+
+`infra/cloud-model-registry.yaml` holds one `AWS::SageMaker::ModelPackageGroup`
+(`fbs-win-probability`) and one `AWS::SageMaker::ModelPackage` version. Both are
+`Retain` on delete and on replacement. There is no endpoint, no SageMaker model,
+no job and no compute.
+
+- **Artifact.** The seven files that `cloud_modeling.trusted_model` publishes
+  into the worker's model directory (`model_contract.MODEL_FILES[:7]`), each
+  checked against the SHA-256 in training receipt `eb744f91…`. `ModelDataUrl`
+  must name one `.tar.gz`, so `bin/package_model_registry.py` wraps those exact
+  bytes deterministically: sorted names at the archive root, mtime fixed at
+  2026-11-21T00:00:00Z, owner 0/0 with empty names, mode 0644, ustar format, and
+  gzip with mtime 0 and no file name. The archive SHA-256 is
+  `a7f33d66b474c1d07e9e3c50eb0b1729b015f00e2f46f02c6e69b86b0b4a4eac` (the same
+  under Python 3.14.2 and 3.14.10). The inner `model.joblib` SHA-256 is
+  `61089670844143a8fe999ad662cd343482b8c4f793f425a73155b73aa73b2882`. The
+  packager refuses any other file set, any other bytes, or an archive with any
+  other hash.
+- **Archive location.** `s3://<bucket>/<prefix>/model-registry/fbs-win-probability/13af20a7…/model.tar.gz`,
+  taken from the stack parameters `ProjectBucket` and `ProjectPrefix`. Uploading
+  it is a deploy step.
+- **Container.** CloudFormation requires an image whenever a version has an
+  `InferenceSpecification`, and a version needs one to point at its artifact.
+  It reuses the `fbs-final-training` ECR image by digest (`sha256:52832ca6…`),
+  with the account taken from `${AWS::AccountId}`. Content types are `text/csv`.
+  This only describes the version; nothing is ever hosted from it.
+- **Metadata** (`CustomerMetadataProperties`, 18 keys):
+
+  | Key | Value |
+  | --- | --- |
+  | `model_id` | `13af20a74852d68281c9c904162c494ca1f96f2f444f43ad01192a0b19eb9439` |
+  | `model_artifact_file` | `model.joblib` |
+  | `model_artifact_sha256` | `61089670…2882` |
+  | `model_archive_sha256` | `a7f33d66…4eac` |
+  | `bundle_manifest_sha256` | `c3263d69…5656` (SHA-256 of the seven file hashes) |
+  | `bundle_file_count` | `7` |
+  | `artifact_source` | `weekly worker model bundle exactly as loaded` |
+  | `dataset_id` | `f2f5554015ec973e2d027607d6c30c1b28241eede91842dab60932b5a15c843c` |
+  | `holdout_rows` | `740` |
+  | `holdout_brier_score` / `holdout_log_loss` / `holdout_accuracy` | `0.21061287148858282` / `0.6096025525960278` / `0.6648648648648648` |
+  | `reproduction` | `independently reproduced by a SageMaker training job` |
+  | `reproduction_training_job` | `fbs-final-training-20261121` |
+  | `reproduction_max_abs_difference` | `2.220446049250313e-16` |
+  | `reproduction_predictions` | `776` |
+  | `reproduction_rows_differing_at_4_decimals` | `0` |
+  | `reproduction_evidence_sha256` | `8f4d0c7741fc3e6af7734725847beddf388ca6b1bab02e467e6700cd11083d8e` |
+
+- **Approval.** `ModelApprovalStatus` is a literal in the template, not a
+  parameter and not a CLI step. Approving is one commit that changes
+  `PendingManualApproval` to `Approved`, deployed in a change set that Hampton
+  reviews (a `Modify`, no interruption). Git therefore records who approved and
+  when. Every later update deploys the committed value, so it cannot quietly
+  return to pending. A parameter would need its value passed or kept on every
+  update and lives outside git. A CLI `update-model-package` would leave the
+  template saying pending, so the next stack update would silently reset it.
+- **Cost.** Expected $0. The stack creates only registry metadata. The AWS
+  pricing pages list no Model Registry charge, but they don't say it is free
+  either, so confirm on the next bill. The archive adds about 42 KB of S3
+  storage.
+
+### Planner model pin
+
+At plan time, after every input check and before StartExecution,
+`weekly_planner.registered_model` calls `ListModelPackages` (group
+`fbs-win-probability`, `Approved`, `Versioned`) and then `DescribeModelPackage`
+on the single result. It requires exactly one Approved version. That version
+must be `Completed`, in this group, with a matching version number. Its metadata
+must carry `model_id` and `model_artifact_sha256` as lowercase SHA-256 hex, and
+`model_id` must equal the pinned `model_reference.model_id`. The request then
+gains:
+
+```json
+"registered_model": {"model_package_group": "fbs-win-probability", "model_package_version": 1,
+  "model_package_arn": "arn:aws:sagemaker:us-east-1:<account>:model-package/fbs-win-probability/1",
+  "model_id": "13af20a7…", "model_artifact_sha256": "61089670…"}
+```
+
+**Fail closed.** A lookup error, zero or more than one Approved version, an
+incomplete version, or missing or malformed metadata raises. No execution
+starts, and `fbs-weekly-planner-errors` emails. There is no fallback. The planner
+log line adds `model_package_version`. Without the pin, the request bytes are
+identical to before (`planner.plan`, tested against the 27dd6c3 hashes).
+
+**IAM.** The planner role gains `sagemaker:DescribeModelPackage` on
+`model-package/fbs-win-probability/*` and `sagemaker:ListModelPackages` on
+`*`. The Service Authorization Reference gives `ListModelPackages` no
+resource-level scope, so the planner filters to this group by name.
+
+### Worker pin check
+
+The worker's handler becomes `src.pipeline.registered_weekly.handler`, which
+then calls the unchanged `cloud_weekly.handler`:
+
+1. Refuse a request without a well-formed `registered_model`.
+2. Validate the rest with the unchanged `weekly_contract.validate`, and require
+   the approved deployment's `model_reference`.
+3. Read the training receipt the worker will load (its SHA-256 must equal
+   `training_receipt_sha256`). Refuse unless the receipt's `model_id` equals the
+   pinned `model_id` and its `model.joblib` hash equals the pinned
+   `model_artifact_sha256`. `trusted_model` already refuses any `model.joblib`
+   whose bytes differ from that receipt, so the bytes loaded are the pinned bytes.
+4. Write the pin once to `weekly/runs/<run token SHA-256>/registered_model.json`.
+   A later poll reuses it, and a different pin for the same token is refused.
+5. Remove the pin and call `cloud_weekly.handler`. The pin is also returned in the
+   execution output.
+
+**Why not in `weekly_contract.py` and `cloud_weekly.py`.** The weekly run ID is
+the SHA-256 of the request and `weekly_contract.implementation_hash()`, which
+hashes those two files. Monitoring and results recompute that ID for every stored
+run (`cloud_monitoring.inputs`). Editing either file, or adding a field to the
+request they see, would make every existing run fail that check. Both files and
+the run summary are unchanged. The new module is not in any identity hash and
+not in the shared `SOURCE_FILES`; only the worker ZIP adds it (`WORKER_FILES`).
+The worker role needs no change: it already reads that receipt, lists
+`weekly/runs/*` and writes there with `If-None-Match`.
+
+### Weekly worker runtime pin
+
+`infra/cloud-weekly.yaml` now sets `UpdateRuntimeOn: Manual` with the same
+`RuntimeVersionArn` as `infra/cloud-monitoring.yaml` (copied from that file):
+`python:3.14.mainline.v118`. A read-only check on December 18 showed the deployed
+worker already Manual on that version, x86_64, so the runtime does not change.
+`bin/package_cloud_weekly.py` now refuses a template without the pin or with any
+other handler, and the monitoring packager reuses the same constant.
+
+### Retired schedules
+
+`Week14ProofSchedule`, `Week14BackupSchedule` and `TuesdaySchedule` are removed
+from the planner template. No parameter was used only by them. Read-only checks on
+December 18:
+
+| Schedule | State | Why it can never fire again |
+| --- | --- | --- |
+| `fbs-weekly-planner-week14-proof` | ENABLED | `at(2026-11-30T12:00:00)`; fired November 30 (`fbs-sched-2026-w14`, SUCCEEDED) |
+| `fbs-weekly-planner-week14-backup` | DISABLED | `at(2026-11-30T15:00:00)`; never fired |
+| `fbs-weekly-planner-tuesday` | ENABLED | ended 2026-12-09T05:00Z; fired December 8 (planner log `started`, `fbs-sched-2026-w15`) |
+
+Nothing else in the repository or the other templates references them. The
+planner code still accepts their firings (its Week 14/15 table is unchanged).
+Both postseason schedules and `PlannerErrorsAlarm` are unchanged.
+
+### Reviewed repeat warnings
+
+A warning that a person has reviewed and accepted is still recorded and listed in
+the monitoring report, but it is not emailed again while the review is in force.
+
+- **Closing reason `expected_change`.** New in the review contract
+  (`monitor_contract.validate_review` and `cloud_review`): a genuine change,
+  explained, needing no action. Only this reason suppresses. `false_positive`,
+  `expected_withholding`, `confirmed_issue` and `followup_needed` do not.
+  `monitor_contract.py` and `cloud_review.py` are not fingerprinted and are in no
+  model, weekly, preparation or bridge identity. They, like `cloud_monitoring.py`,
+  are in `monitor_contract.implementation_hash()`, so new monitoring receipts
+  carry a new implementation hash (as they already do from the suppression
+  change).
+- **Parameter.** `ReviewedWarnings` on the monitoring stack (environment variable
+  `REVIEWED_WARNINGS`, default `[]`). It holds a JSON list of
+  `{"note": {...}, "closing_reviews": [{"alert_id", "sequence", "sha256"}]}`.
+  The **review ID** is the SHA-256 of the canonical note.
+- **Note fields.** `schema_version` (1), `kind` (`reviewed_warning_note`),
+  `covered_codes`, `maximum_severity` (`warning`), `source_report_sha256`,
+  `alert_ids`, `observed`, `explanation`, `decision`, `investigate_if`,
+  `expires_at` (UTC).
+- **What counts as approved.** For every covered code, a review record with
+  exactly that SHA-256 must exist under the alert, written by
+  `fbs-monitoring-review`, with action `closed`, reason `expected_change`,
+  `simulation: false`, and the review ID among its `evidence_hashes`. Its alert
+  must be a genuine (not simulated) **warning** of that code. Coverage ends
+  when the run's `as_of` reaches `expires_at`.
+- **What is suppressed.** Only `distribution_change_<feature>` warnings, at or
+  below the note's severity. The report's alert entry gets
+  `"notice": "suppressed"` and `"review_id"`, and the report adds
+  `reviewed_warnings` (each note's review ID, codes, expiry and state:
+  `active`, `expired`, or `invalid` with a reason). The alert record itself is
+  unchanged.
+- **What always emails.** Any code not covered; a covered code at a higher
+  severity; performance alerts (`performance_change_*`,
+  `results_performance_change_*`); quality alerts and failures; execution
+  failures (`orchestration_failure`, `application_failure`);
+  `monitoring_processing_failure`; and every results-job alert. A note that
+  does not verify (bad hash, edited text, wrong code, wrong reason, not closed,
+  simulated, expired or malformed) covers nothing, so its warnings are emailed.
+- **Turning it off.** Set `ReviewedWarnings` back to `[]` with a parameter-only
+  update. Review records are append-only and stay.
+
+### Drift review draft (recorded December 21)
+
+The draft is in ignored `data/processed/phase2b2-offline/drift-review-draft.json`:
+the note, six review transitions (acknowledged → investigating → closed with
+`expected_change` for each of the two December 17 alerts) and the parameter value.
+Its review ID is
+`54742859168b6d1f1304512a47f9b33a80f5f3228951ba27778abe947162b235`. Editing any
+word of the note changes the review ID. `expires_at` is
+2027-01-26T05:00:00Z, midnight ET (approved). The explanation ends: "Both shifts
+come from how the postseason is scheduled, not from a data error. They do not by
+themselves show a change in model accuracy; the performance check covers that
+once at least 30 postseason games are scored."
+
+An offline dry run put the six transitions through the real review function
+against copies of the two alert records (read once from S3, hashes checked). The
+resulting 1,824-byte parameter covered both codes on December 21 and January 25
+and expired at 2027-01-26T05:00Z. The same chain closed as `false_positive`
+covered nothing.
+
+### Deploy plan
+
+The plan as written before the deploy. It ran on Monday, December 21 instead; see
+[Deployment record (registry and pins)](#deployment-record-registry-and-pins).
+
+**When.** Only after Hampton has verified the Monday, December 21 run, inside one
+window with no scheduled firing: **Tuesday, December 22**, after the 08:00
+results run finishes and before the Thursday, December 24 13:07 weekly run (the
+results job still runs at 08:00 until the Wednesday change, so stay clear of
+08:00–08:15 on Tuesday).
+Run everything as `hampton-admin`. Every stack change is a change set that
+Hampton reviews before it executes. Leave every existing parameter at its
+previous value unless a step names it. Steps 4 to 6 must finish in the same
+window: from step 4 until step 6, the worker requires a pin that the old
+planner does not send, so any firing in between would fail visibly.
+
+0. **Preflight (read-only).** Caller is `user/hampton-admin`. No
+   `fbs-weekly-pipeline` execution is running. Save before-images of the four
+   stacks' parameters and templates, the worker's runtime management config,
+   handler and `CodeSha256`, the planner's `CodeSha256`, all five planner
+   schedules and the planner alarm. Full test suite passes. The bridge check
+   passes under Python 3.14.10.
+1. **Registry archive upload.** Build it with
+   `bin/package_model_registry.py --model-dir <the seven files, fetched read-only through trusted_model> --output-dir <new ignored dir>`.
+   It must print archive SHA-256 `a7f33d66…`. Upload once with
+   `--if-none-match '*'` and the SHA-256 checksum to
+   `<prefix>/model-registry/fbs-win-probability/13af20a7…/model.tar.gz`, then
+   read it back and compare hashes. This goes before the stack because the
+   version points at the object, and the CreateModelPackage documentation
+   doesn't say whether SageMaker checks the object at creation.
+2. **Model Registry stack (`fbs-model-registry`), created from the branch
+   template** with `ProjectBucket` and `ProjectPrefix`. Expected change set:
+   `Add` of `ModelGroup` and `ModelVersion`, nothing else. Read back:
+   `describe-model-package` shows version 1, `PendingManualApproval`,
+   `Completed`, the 18 metadata values and the archive URL. Nothing is
+   Approved yet, so a planner running the new code would refuse.
+3. **Hampton's approval.** Hampton commits `ModelApprovalStatus: Approved`.
+   Expected change set: one `Modify` of `ModelVersion` (`ModelApprovalStatus`),
+   no replacement. Read back: `list-model-packages --model-package-group-name fbs-win-probability --model-approval-status Approved --model-package-type Versioned`
+   lists exactly one version. Then run `weekly_planner.registered_model`
+   locally with a read-only SageMaker client and the pinned model ID. It must
+   return version 1, model `13af20a7…` and artifact `61089670…`. This is the
+   planner's lookup without starting an execution.
+4. **Planner IAM (`fbs-weekly-planner`, template only; code key unchanged).**
+   New parameter `AlertTopicArn` = the `fbs-pipeline-alerts` topic ARN.
+   Expected change set:
+   - `Modify` of `PlannerRole` (the two read-only registry actions).
+   - **Three deletions for Hampton's approval:** `Week14ProofSchedule`,
+     `Week14BackupSchedule` and `TuesdaySchedule`.
+   - `Modify` of `PlannerErrorsAlarm` (actions to the topic, in the template
+     since `ade5314`).
+   - `Modify` of `PostseasonRecurringSchedule`: `ScheduleExpression`
+     `cron(0 9 ? * MON,THU *)` to `cron(7 13 ? * MON,THU *)` and its
+     description, and `StartDate` removed, no replacement. Time zone, EndDate,
+     state, target and input are unchanged. Execute it only after Monday's
+     13:07 time has passed (that day's 09:00 run used the `20261221` token).
+   - The description changes.
+   - Nothing else: the function and `PostseasonFirstSchedule` must not appear.
+
+   Read back: the role policy; `-monthu` ENABLED with
+   `cron(7 13 ? * MON,THU *)` America/New_York, no StartDate, EndDate
+   `2027-01-26T05:00:00.000Z`, next firing
+   Thursday, December 24 13:07; `-first` unchanged; the three old
+   schedules gone, and the alarm sending ALARM and OK to the topic and reading
+   `OK`. The old planner code ignores the new permissions.
+5. **Worker (`fbs-weekly-pipeline`).** Build a new ZIP with
+   `bin/package_cloud_weekly.py --output-dir <new ignored dir> --dependencies-dir <the reviewed dependency dir of the deployed ZIP>`.
+   It now includes `src/pipeline/registered_weekly.py`. Upload it under
+   `<prefix>/cloud-artifacts/cloud-weekly/<sha256>.zip` and change `CodeKey`.
+   Expected change set: one `Modify` of `Weekly` (code, `Handler`,
+   `RuntimeManagementConfig`), no replacement, and no role or state machine
+   change. Read back: handler `src.pipeline.registered_weekly.handler`, runtime
+   Manual on v118, `CodeSha256` equals the ZIP, environment and role unchanged.
+6. **Planner code.** Build with
+   `bin/package_cloud_weekly_planner.py --output-dir <new ignored dir>`, upload,
+   and change `CodeKey` only. Expected change set: one `Modify` of `Planner`
+   (code). Read back: `CodeSha256` equals the ZIP.
+7. **Monitoring (`fbs-cloud-monitoring`).** Build a new ZIP with
+   `bin/package_cloud_monitoring.py --output-dir <new ignored dir>`, upload it
+   to `<prefix>/cloud-artifacts/cloud-monitoring/<sha256>.zip`, and change
+   `CodeKey` only. `ReviewedWarnings` takes its default, `[]`. Expected change
+   set: `Modify` of `Monitor` (code and the new environment variable) and of
+   `Review` (code key), no replacements. The `fbs-results` stack is not
+   updated; it keeps the `859da157…` ZIP. Read back: both functions'
+   `CodeSha256` match the ZIP, runtime Manual on v118, `REVIEWED_WARNINGS` is
+   `[]`.
+8. **Record the drift review** (wording approved). Invoke
+   `fbs-monitoring-review` six times in the draft's order, with real UTC
+   timestamps and each previous review's returned SHA-256. The closing step's
+   reason is `expected_change`, which only the step 7 code accepts. Save every
+   response.
+9. **Turn on suppression.** A parameter-only monitoring change set that sets
+   `ReviewedWarnings` to the draft's value, with the two closing reviews'
+   SHA-256 values filled in. Expected change set: `Modify` of `Monitor`
+   (environment only). Hampton reviews it.
+
+**Verification.** The planner has no mode that skips StartExecution. Step 3's
+local `registered_model` call checks the registry lookup without one. After that,
+verify with the read-backs above and then the **Thursday, December 24 13:07**
+scheduled run (token `fbs-sched-2026-p01-20261224`, cutoff 13:52 ET,
+2026-12-24T18:52:00Z):
+- The planner log reads `started` with `model_package_version` 1.
+- `weekly/runs/<token SHA-256>/registered_model.json` holds the pin.
+- The execution SUCCEEDED, with the pin in its output.
+- The worker's INIT_START shows v118.
+- The after-run monitoring report verifies the run (the run ID is unchanged by
+  design) and lists the two distribution warnings with `"notice": "suppressed"`
+  and review ID `54742859…` (after step 9). No email arrives for them.
+- Any other alert is emailed, and the 12:37 results job still completes
+  before the 13:07 weekly run.
+
+**Rollback.**
+
+- Registry: to stop all runs, commit `ModelApprovalStatus` back to
+  `PendingManualApproval` and deploy it. The planner then refuses every
+  firing, and the alarm emails. Never delete the stack or the archive; both are
+  retained and audit the approval.
+- Worker and planner code go back together. Change the worker's `CodeKey`
+  back to the deployed ZIP and its `Handler` to `src.pipeline.cloud_weekly.handler`,
+  and change the planner's `CodeKey` back to the `1f712589…` ZIP. The old
+  worker refuses a request with `registered_model`, and the new worker refuses
+  one without it, so neither may run with the other's planner. Keep the
+  runtime pin; do not move the worker to a newer runtime, because the model
+  check compares Python 3.14.10.
+- Planner template: to undo the alarm wiring, update with `ActionsEnabled: false`
+  and no actions. The registry permissions are read-only and can stay. Do not
+  recreate the three old schedules: they can never fire again, and Step
+  Functions refuses a reused run token anyway. The Monday/Thursday time goes
+  back only by a reviewed template change to `cron(0 9 ? * MON,THU *)`.
+- Monitoring: set `ReviewedWarnings` to `[]` (parameter-only), which stops
+  suppression at the next run. To return to the deployed code, change
+  `CodeKey` back to the `859da157…` ZIP. Its handler ignores
+  `REVIEWED_WARNINGS`, and its review function refuses new `expected_change`
+  closings.
+- Review records are append-only and cannot be removed. They grant nothing by
+  themselves; only the parameter turns suppression on.
+
+**Manual weekly runs.** After step 6, a manual `start-execution` request must
+carry the same `registered_model` object the planner adds, read from
+`describe-model-package` for the one Approved version:
+`model_package_group`, `model_package_version`, `model_package_arn`, and
+`model_id` and `model_artifact_sha256` from its metadata. The rest of the
+request is unchanged. Without the pin, the worker refuses at stage
+`registered_model` before any stage starts. `src/pipeline/demo_run.py` (the
+notebook demo) builds requests without the pin, so it cannot start a new run
+until it adds one. That change is not on this branch.
+
+### Results schedule change (planned for December 23, deployed December 21)
+
+A separate, template-only update of the `fbs-results` stack that moves
+`fbs-results-daily` from 08:00 to 12:37 New York. It needs nothing from the
+Tuesday deploy.
+
+1. **Local check.** `bin/package_cloud_monitoring.py --validate-only` passes
+   (it now refuses any other schedule name, expression, time zone, window or
+   dates) and the full test suite passes.
+2. **Change set** from the branch template as `hampton-admin`, every parameter
+   at its previous value (`CodeKey` stays on the `859da157…` ZIP,
+   `ResultsScheduleState` stays ENABLED). Expected: one `Modify` of
+   `ResultsSchedule` (`ScheduleExpression` `cron(0 8 * * ? *)` to
+   `cron(37 12 * * ? *)`, its description, and `StartDate` removed), no
+   replacement, nothing else.
+   Hampton reviews it before it executes.
+3. **When.** Away from 12:30–12:45 (the new firing) and 08:00–08:15 (the old
+   firing, still in force until the update completes). If it lands after that
+   day's 08:00 run, the 12:37 firing the same day replays that day's completed
+   results object: no new capture, no new object, no new email.
+4. **Read back.** `get-schedule` shows `cron(37 12 * * ? *)` America/New_York,
+   no StartDate, EndDate `2027-01-27T05:00:00.000Z`,
+   ENABLED, no flexible window, target and input unchanged. The `fbs-results`
+   function's `CodeSha256` and runtime pin (Manual, v118) are unchanged.
+5. **Verify** the next 12:37 run: `state: completed`, and it ends before the
+   13:07 weekly run on Mondays and Thursdays. The next three runs after a
+   Wednesday morning update:
+
+   | Firing (ET) | Results token | Postseason capture token |
+   | --- | --- | --- |
+   | Wed Dec 23, 12:37 | `fbs-results-2026-20261223` | `fbs-results-2026-p01-20261223` |
+   | Thu Dec 24, 12:37 | `fbs-results-2026-20261224` | `fbs-results-2026-p01-20261224` |
+   | Fri Dec 25, 12:37 | `fbs-results-2026-20261225` | `fbs-results-2026-p01-20261225` |
+
+**Rollback.** A template-only change set back to `cron(0 8 * * ? *)`. A
+same-day firing at the other time reuses that day's token.
+
+### Deployment record (registry and pins)
+
+Deployed from `feature/model-registry` on Monday, December 21, 2026, running as
+`hampton-admin`. Times below are UTC; 00:00 to 00:18 on December 22 is 19:00 to
+19:18 ET on December 21. Hampton approved running it that day instead of Tuesday,
+and approved each change set, the archive upload, the approval commit and the
+review records before they ran. Redacted evidence is in ignored
+`data/processed/registry-deploy-20261221/`.
+
+**Preflight.** No execution was running, and that day's 09:00 run
+(`fbs-sched-2026-p01-20261221`) had succeeded. 578 tests passed, and the bridge
+check printed `BRIDGE OK f2f5554015ec` under Python 3.14.10. After the StartDate
+fix, 579 tests and the bridge check passed.
+
+**Change sets.** None replaced a resource.
+
+| Step | Stack | Executed | Result | Changes |
+| --- | --- | --- | --- | --- |
+| 2 | `fbs-model-registry` | 12-21 17:14:40 | CREATE_COMPLETE | Add `ModelGroup`, `ModelVersion` (`PendingManualApproval`) |
+| 3 | `fbs-model-registry` | 12-21 17:40:29 | UPDATE_COMPLETE | Modify `ModelVersion` to `Approved` (commit `98b2204`) |
+| 4, first try | `fbs-weekly-planner` | 12-21 18:15:19 | **UPDATE_ROLLBACK_COMPLETE** | none kept; see below |
+| 4 | `fbs-weekly-planner` | 12-21 19:28:03 | UPDATE_COMPLETE | Modify `PlannerRole`, `PlannerErrorsAlarm`, `PostseasonRecurringSchedule`; Remove `Week14ProofSchedule`, `Week14BackupSchedule`, `TuesdaySchedule`; new parameter `AlertTopicArn` |
+| 5 | `fbs-weekly-pipeline` | 12-21 19:31:25 | UPDATE_COMPLETE | Modify `Weekly` (code, handler, runtime pin) |
+| 6 | `fbs-weekly-planner` | 12-22 00:04:47 | UPDATE_COMPLETE | Modify `Planner` (code) |
+| 7 | `fbs-cloud-monitoring` | 12-22 00:08:55 | UPDATE_COMPLETE | Modify `Monitor` (code, `REVIEWED_WARNINGS` = `[]`) and `Review` (code) |
+| 9 | `fbs-cloud-monitoring` | 12-22 00:15:58 | UPDATE_COMPLETE | Modify `Monitor` (`REVIEWED_WARNINGS` only) |
+| 10 | `fbs-results` | 12-22 00:17:24 | UPDATE_COMPLETE | Modify `ResultsSchedule` (time, description, StartDate removed) |
+
+Between steps 5 and 6 the worker required a pin that the planner did not yet
+send. No schedule fired in that window.
+
+**Two problems found on the way.**
+
+- **StartDate.** The first step 4 change set rolled back because Scheduler
+  refused the schedule's past StartDate. The rollback restored the stack, the
+  schedules and the alarms exactly. Commit `59ec416` removed StartDate from both
+  recurring schedules (see [Schedules](#schedules-planner-stack-both-default-to-disabled)).
+- **`.DS_Store`.** The saved worker and monitoring dependency folders had each
+  gained a Finder `.DS_Store` file, which the packagers would have put in the
+  ZIP. Both ZIPs were built from filtered copies instead, and each ZIP's file
+  list was compared with the deployed one before upload. The packagers do not
+  refuse such files yet.
+
+**Registry.** The archive (42,499 bytes, SHA-256 `a7f33d66…4eac`) was uploaded
+once at 17:12:18 to the key above and read back byte-identical. Version 1 is
+`Approved` and `Completed` with the 18 metadata values, and it is the only
+Approved version. The planner's lookup, run locally with a read-only client,
+returned version 1, model `13af20a7…` and artifact `61089670…2882`. The account
+had no SageMaker endpoint or model after step 2.
+
+**Code.** Each Lambda `CodeSha256` equals its ZIP.
+
+| Function | ZIP SHA-256 | Previous | Files changed | Runtime |
+| --- | --- | --- | --- | --- |
+| `fbs-weekly-pipeline` | `e40488405f28dec8f671147f39935129f27d2eb62c2ce682eeb23ab179ca3f1a` | `e23f56d5…` | adds `registered_weekly.py` | Manual, v118 |
+| `fbs-weekly-planner` | `8494e1bde68aed1c01810cd53113345f20a3b1a25e5efcca1766f482abdcab2f` | `1f712589…` | `weekly_planner.py` | FunctionUpdate (not pinned) |
+| `fbs-pipeline-monitoring`, `fbs-monitoring-review` | `82e69082236cddade8f75ff906e333fcda574a00e8f9604ecf953fdd26041000` | `859da157…` | `cloud_monitoring.py`, `cloud_review.py`, `monitor_contract.py` | Manual, v118 |
+| `fbs-results` | `859da157ba603cb73acedf492c9a36d57c514c289b944acaffe65e7752cf6adb` | same | not updated | Manual, v118 |
+
+The run identity did not change: the branch code recomputes the December 21 run
+ID (`149e8a18…f35b`) from that execution's input.
+
+**Drift review.** Six reviews were recorded through `fbs-monitoring-review` under
+review ID `54742859168b6d1f1304512a47f9b33a80f5f3228951ba27778abe947162b235`,
+reviewer Hampton Abbott, `simulation: false`. Each was read back and its hash
+checked.
+
+| Alert | Seq | Action, reason | Time (12-22) | Record SHA-256 |
+| --- | --- | --- | --- | --- |
+| `d906417e…` (home_field) | 1 | acknowledged, `investigation_requested` | 00:11:20 | `d675db0b5403344a177d9a0e3f01afd5780185d0da9ec47158306fb11268c4b5` |
+| `d906417e…` | 2 | investigating, `evidence_checked` | 00:11:25 | `f10b9a21e9fba10165fdec196d6f18bb47fe0d207791a0b28d52eeb161dede0a` |
+| `d906417e…` | 3 | closed, `expected_change` | 00:11:27 | `0740f0301fb37ac6a595c800066f94c31d285292e029a614baa77b6396f87d06` |
+| `595dd5cc…` (prior_win_pct_diff) | 1 | acknowledged, `investigation_requested` | 00:11:29 | `64120918c4238a88105a85b5eac4f10c96fd99e0fa9bdd0e3ac38d5188145e02` |
+| `595dd5cc…` | 2 | investigating, `evidence_checked` | 00:11:32 | `ce60d49c54ad16f50377b0f76011fd6a53d9c2e83ee7537998bb4bfe6bab6bb8` |
+| `595dd5cc…` | 3 | closed, `expected_change` | 00:11:34 | `558160b520de4a06e1d934dad2a496247e03658c134602ee3111140286ff5264` |
+
+The December 21 run raised three warnings of its own before suppression was on:
+the same two drift codes (`7cf85881…`, `8b29c9e0…`) and `exclusion_rate`
+(`d162c6e6…`). This review does not close them.
+
+**Verification (read-only, after step 10).**
+
+| Check | Result |
+| --- | --- |
+| Stacks | All ten are in a complete state |
+| Drift detection | All ten IN_SYNC. CloudFormation cannot check the alert stack's email subscription and topic policy, or one data-preparation resource |
+| `fbs-weekly-planner-postseason-monthu` | ENABLED, `cron(7 13 ? * MON,THU *)` America/New_York, no StartDate, EndDate 2027-01-26T05:00Z |
+| `fbs-results-daily` | ENABLED, `cron(37 12 * * ? *)` America/New_York, no StartDate, EndDate 2027-01-27T05:00Z |
+| Next firings | Scheduler does not return a next firing time. By the stored expressions they are expected Thursday, December 24 13:07 ET and Tuesday, December 22 12:37 ET |
+| Retired schedules | All three gone; `-postseason-first` unchanged |
+| Alarms | All six, planner errors included: actions enabled, ALARM and OK to `fbs-pipeline-alerts`, state OK |
+| Suppression, dry run on the live value | For a December 24 report, covers both drift codes and not `exclusion_rate`; expires at 2027-01-26T05:00Z |
+
+**Not yet proven.** No scheduled run has used the new worker, planner or
+monitoring code. The first is the Thursday, December 24 13:07 weekly run; check it
+against **Verification** in the [Deploy plan](#deploy-plan). The Tuesday, December
+22 12:37 results run is the first at the new time; its code did not change.
 
 ## Operator access
 
@@ -1182,13 +1758,19 @@ bundle bytes.
 
 ### Deploy plan
 
-**When:** Wednesday, December 23, 2026, only after the December 22 registry deploy is verified.
-Stay clear of the 08:00–08:15 ET results run, and finish well before the Thursday, December 24
-09:00 ET postseason run. A good window is 10:00–16:00 ET on the 23rd. The stack is new and
+**When:** Wednesday, December 23, 2026. `main` (`5d0f3af`) is the deployed registry state: the
+registry, the pins and the afternoon schedules went live on December 21 (see
+[Deployment record (registry and pins)](#deployment-record-registry-and-pins)). Avoid:
+
+- **12:30–12:52 ET every day:** the 12:37 results run and its 900-second timeout;
+- **13:00–13:15 ET on Mondays and Thursdays:** the 13:07 postseason forecast run. The next one is
+  Thursday, December 24, so finish on the 23rd.
+
+A good window on the 23rd is 13:00–16:00 ET, after that day's results run. The stack is new and
 independent: no existing stack, schedule or function changes.
 
 1. **Preflight (read-only).** `aws sts get-caller-identity` shows `user/hampton-admin`. Check that
-   the December 22 deploy is verified and the 08:00 results run on the 23rd completed. Then:
+   the December 22 and 23 results runs (12:37 ET) completed and all six alarms are `OK`. Then:
    - Read the `fbs-results` stack parameters (`ProjectBucket`, `ProjectPrefix`, `CodeBucket`,
      `ModelId`, `TrainingTokenSha256`, `ApprovedModelReference`, `AlertTopicArn`). The new stack
      uses the same values.
