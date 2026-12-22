@@ -1756,6 +1756,23 @@ bundle bytes.
   request, with runs read in parallel); a fallback week adds one more results object. Inside
   us-east-1 it should be well under the 20 s timeout; step 5 below confirms it.
 
+### Offline evidence after merging `main` (December 21, 2026)
+
+- Tests: 614, all pass. The packager now takes the runtime pin from the weekly packager's shared
+  constant, and the public notes give the 12:37 results time.
+- Package (`package-v4/`, supersedes `package-v3/`): 16,570 bytes, SHA-256
+  `87acd28e42298ff51f7b9536183fff93364af04c0945b6ad8968d771ca55b66a`. Five files:
+  `public_data/week13_outcomes.json`, `src/__init__.py`, `src/pipeline/__init__.py`,
+  `src/pipeline/cloud_public_api.py` and `src/pipeline/public_dashboard.py`. Not uploaded.
+- Preview (`preview-v3/`, read-only, as of 2026-12-21T13:01:08Z): 120 games, 113 forecasts,
+  81 scored, 49 correct, 11 unscored, 28 upcoming. The newest results object has no completed
+  postseason capture, so the postseason shows the December 20 scores (as of 2026-12-20T13:01:13Z).
+  All Week 13 checks are `true`; leak scan and forbidden-key check clean.
+- The December 21 forecast run finished after that day's results run, so no results object cites
+  it yet. The next results run should.
+- All 30 objects the builder read are allowed by the template's read statements. It never reads
+  `registered_model.json`. No stored run folder has that file yet; a unit test covers one that does.
+
 ### Deploy plan
 
 **When:** Wednesday, December 23, 2026. `main` (`5d0f3af`) is the deployed registry state: the
