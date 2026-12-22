@@ -752,6 +752,10 @@ class PackagingTests(unittest.TestCase):
         schedule = json.loads((ROOT / 'infra/cloud-results.yaml').read_text())['Resources']['ResultsSchedule']['Properties']
         self.assertEqual(schedule['ScheduleExpression'], 'cron(37 12 * * ? *)')
         self.assertIn('Results refresh once a day, shortly after 12:37 p.m. Eastern.', public_dashboard.NOTES)
+        self.assertEqual(public_dashboard.NOTES[0],
+                         'Each forecast shown was stored before kickoff. This is a demonstration, not approved for '
+                         'operational use: the model was trained on 2022-2024 seasons, and when that historical data '
+                         "was first published can't be verified.")
 
     def test_role_reads_only_named_prefixes_and_lists_only_results(self):
         role = self.template['Resources']['PublicApiRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']

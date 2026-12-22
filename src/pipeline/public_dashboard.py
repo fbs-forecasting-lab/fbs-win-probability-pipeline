@@ -111,7 +111,8 @@ SEASON_HISTORY_TEXT = {'observed': 'Not forecast: prior-season data was read at 
 OTHER_EXCLUSION = 'Not forecast: the game failed a pipeline eligibility check.'
 # A game unscored for one of these has no usable live forecast, so no probability is shown.
 NO_FORECAST_REASONS = frozenset({'ambiguous_simultaneous_forecasts', 'forecast_stored_after_kickoff'})
-NOTES = ('Forecasts are retrospective: the model was trained on past seasons and is not approved for operational use.',
+NOTES = ('Each forecast shown was stored before kickoff. This is a demonstration, not approved for operational use: '
+         "the model was trained on 2022-2024 seasons, and when that historical data was first published can't be verified.",
          'Unscored games are never counted as errors. A home win probability of at least 0.5 picks the home team.',
          'A few weeks of games are an early check, not proof; the 2025 holdout is a separate population.',
          'Week 13 shows each game\'s latest forecast stored before kickoff (67 games); the pre-registered '

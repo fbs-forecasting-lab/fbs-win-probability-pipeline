@@ -72,7 +72,7 @@ differ.
 | `model` | object | The model (below) |
 | `season_summary` | object | `overall` and `windows.{week13, week14, week15, postseason}`: a summary each (below) |
 | `weeks` | array | One entry per window, in order: Week 13, Week 14, Week 15, Postseason |
-| `notes` | array of strings | Caveats to show near the numbers |
+| `notes` | array of strings | Caveats to show near the numbers. The first reads: "Each forecast shown was stored before kickoff. This is a demonstration, not approved for operational use: the model was trained on 2022-2024 seasons, and when that historical data was first published can't be verified." "Kickoff" is the scheduled kickoff the forecast used, which is the `kickoff` shown for the game |
 
 ### `model`
 
