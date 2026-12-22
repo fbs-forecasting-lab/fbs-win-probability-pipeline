@@ -1689,12 +1689,12 @@ both run as `hampton-admin` with no stored access key.
   refunds are filtered out. It alerts by email when actual spend passes 40% and
   100% of the limit, and when forecasted spend passes 100%.
 
-## Public dashboard API (planned deploy)
+## Public dashboard API
 
-Built offline on `feature/public-api` (December 18, 2026). **Nothing in this section is
-deployed.** The endpoint, response schema, CFBD terms notes and cost are in
-[Public dashboard API](public-api.md). Redacted evidence is in ignored
-`data/processed/public-api-offline/`.
+Built offline on `feature/public-api` and **deployed on December 22, 2026**; see
+[Deployment record (public dashboard API)](#deployment-record-public-dashboard-api). The endpoint,
+response schema, CFBD terms notes and cost are in [Public dashboard API](public-api.md). Offline
+evidence is in ignored `data/processed/public-api-offline/`.
 
 | Piece | File |
 | --- | --- |
@@ -1781,9 +1781,9 @@ There is no new S3 read or permission, and `stale` still depends only on the new
 
 - Tests: 618, all pass (4 new: fresh and reused captures, the stale flag, and refusal of a
   completed capture without a valid fetch time; the fallback test now expects the fetch time).
-- **Package to deploy** (`package-v5/`, supersedes `package-v4/`): 16,867 bytes, SHA-256
+- **Deployed package** (`package-v5/`, supersedes `package-v4/`): 16,867 bytes, SHA-256
   `5f19a57c06e543ca7dc593ba8c0360fef6093dd805148a98d41dc7c1c8785169`. The same five files; the
-  rebuild is byte-identical. Not uploaded.
+  rebuild is byte-identical. Rebuilt with the same hash and uploaded on December 22.
 - Preview (`preview-v5/`, read-only, as of 2026-12-22T17:37:39Z): 124 games, 117 forecasts,
   83 scored, 50 correct, 9 unscored, 32 upcoming. All Week 13 checks are `true`; leak scan and
   forbidden-key check clean. Apart from `scores_as_of` (and `generated_at`), it equals the preview
@@ -1799,6 +1799,9 @@ There is no new S3 read or permission, and `stale` still depends only on the new
 The December 22 results object is the first to cite the December 21 forecast run.
 
 ### Deploy plan
+
+The plan as written before the deploy. It ran on Tuesday, December 22 instead, with one added CORS
+origin; see [Deployment record (public dashboard API)](#deployment-record-public-dashboard-api).
 
 **When:** Wednesday, December 23, 2026. `main` (`5d0f3af`) is the deployed registry state: the
 registry, the pins and the afternoon schedules went live on December 21 (see
@@ -1871,6 +1874,59 @@ independent: no existing stack, schedule or function changes.
 7. **Record.** Add a deployment record here (stack, ZIP SHA-256, code key, function `CodeSha256`,
    runtime, curl and alarm results) with `<bucket>`, `<prefix>` and `<account>` redacted.
    Then give the website its `DashboardUrl`.
+
+### Deployment record (public dashboard API)
+
+Deployed from `feature/public-api` at `a69e29e` on Tuesday, December 22, 2026, running as
+`hampton-admin`. Times are UTC unless marked ET. Hampton approved the ZIP upload, the change set and
+the alarm test before each one ran. Evidence is in ignored
+`data/processed/public-api-deploy-20261222/`. No existing stack, schedule or function was changed,
+and CFBD was not called.
+
+**Preflight.** The December 22 12:37 ET results run (`fbs-results-2026-20261222`) had completed with
+0 alerts, all six alarms were `OK`, and no `fbs-public-api` stack, function, role or log group
+existed. 618 tests passed. Unreserved concurrency was 388, and 386 after the deploy.
+
+**Stack and code.**
+
+| Item | Value |
+| --- | --- |
+| Stack | `fbs-public-api`, change set `create-20261222`: ten resources, all `Add`; started 18:30:20, CREATE_COMPLETE 18:31:02 |
+| `DashboardUrl` | `https://ew5oumjws3.execute-api.us-east-1.amazonaws.com/v1/dashboard` |
+| ZIP SHA-256 | `5f19a57c06e543ca7dc593ba8c0360fef6093dd805148a98d41dc7c1c8785169` (16,867 bytes, five files) |
+| Code key | `<prefix>/cloud-artifacts/cloud-public-api/5f19a57c06e543ca7dc593ba8c0360fef6093dd805148a98d41dc7c1c8785169.zip` in `<bucket>`; written once, read back identical |
+| Lambda `CodeSha256` | `XxmlfAblQ8p9xZO6jANg/vYJPdgFFIqY1B3Hwch4UWk=` (matches the ZIP) |
+| Runtime | `Manual`, `python:3.14.mainline.v118`, confirmed by `INIT_START` |
+| `AlertTopicArn` | `arn:aws:sns:us-east-1:<account>:fbs-pipeline-alerts` |
+| `AllowedOrigins` | The two default origins plus one website preview origin, which is not recorded here |
+
+The other parameters equal the live `fbs-results` stack's.
+
+**Endpoint checks.**
+
+| Check | Result |
+| --- | --- |
+| `GET` | 200, `application/json`, `Cache-Control: public, max-age=300`, 27,719 bytes |
+| `GET` with `?window=x` | Byte-identical |
+| `POST`, another path, the root path | 404 |
+| CORS preflight, the three allowed origins | Each returns its own `access-control-allow-origin` |
+| CORS preflight, `https://example.com` | No allow-origin header |
+| Leak scan and forbidden keys | Clean |
+| `data_as_of` | 2026-12-22T17:37:39Z, not stale; every `scores_as_of` as in the December 22 table above |
+| First (cold) request | 2,927 ms, plus 349 ms init, against the 20,000 ms timeout; 102 MB used |
+| Warm requests (cached) | About 2 ms |
+| `dashboard_build_failed` lines | None |
+
+**Live JSON against the preview.** Delaware vs Miami (OH) kicked off at 18:30, between the first
+preview (18:16:34) and the live build (18:31:48), so it had moved from `upcoming` to `unscored`
+(`not_final`), as designed. A second preview (18:32:28) equals the live document apart from
+`generated_at`: 124 games, 117 forecasts, 83 scored, 50 correct, 10 unscored, 31 upcoming.
+
+**Alarm.** `fbs-public-api-errors` has actions enabled and sends ALARM and OK to the topic. The
+delivery test set it to ALARM at 13:37:21 ET, and it returned to OK by itself at 13:38:17 ET. Hampton
+confirmed that both emails arrived. An earlier OK email, at 13:31 ET, came from the alarm's creation.
+API Gateway publishes `5xx` with only the `ApiId` dimension, as the alarm expects; the metric was not
+listed right after the deploy and appeared within a few minutes.
 
 ### Rollback
 
