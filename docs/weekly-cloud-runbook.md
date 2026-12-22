@@ -760,12 +760,11 @@ The pin survived the stack update. The planner and ingestion functions started
 on `v120` that day, so a newer runtime exists.
 
 - The pin was made **outside CloudFormation** (`PutRuntimeManagementConfig`).
-  `infra/cloud-weekly.yaml` still says `FunctionUpdate`.
+  `infra/cloud-weekly.yaml` still said `FunctionUpdate` until December 21.
 - Any future update of the `fbs-weekly-pipeline` stack must carry the pin. Read
   the runtime management config before and after the update; it must stay Manual
   on `v118`.
-- Follow-up: put the pin into the template. Built on `feature/model-registry`,
-  not yet deployed; see [Model registry and pins (planned deploy)](#model-registry-and-pins-planned-deploy).
+- The pin has been in the template since the December 21 deploy; see [Model registry and pins](#model-registry-and-pins).
   That change also moves the worker's handler to the registered-model entry point.
 
 **Schedule state after the run.**
@@ -773,7 +772,7 @@ on `v120` that day, so a newer runtime exists.
 | Schedule | State |
 | --- | --- |
 | `fbs-weekly-planner-postseason-first` | ENABLED (at 2026-12-17T16:30:00 ET; has fired) |
-| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 (moves to 13:07 ET with the December 22 deploy) |
+| `fbs-weekly-planner-postseason-monthu` | **ENABLED**; next firing Mon Dec 21, 2026 09:00 ET, 11 firings through Jan 25, 2027 (moved to 13:07 ET on December 21, after that day's run) |
 | `fbs-weekly-planner-week14-proof`, `-week14-backup`, `-tuesday`, `fbs-weekly-pipeline` | unchanged |
 
 ## Monitoring, alerts and results
@@ -789,14 +788,12 @@ run. An alert means a person investigates.
 | --- | --- | --- |
 | Alert topic `fbs-pipeline-alerts`, one email subscription | Always on once the address is confirmed | `fbs-pipeline-alerts` (`infra/cloud-alerts.yaml`) |
 | Monitoring (`fbs-pipeline-monitoring`) | After every `fbs-weekly-pipeline` execution ends: SUCCEEDED, FAILED, TIMED_OUT or ABORTED (rule `fbs-monitoring-after-run`, parameter `RunEndRuleState`, default DISABLED) | monitoring (`infra/cloud-monitoring.yaml`) |
-| Results (`fbs-results`) | Daily at 12:37 New York (08:00 until the December 23 change), December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
+| Results (`fbs-results`) | Daily at 12:37 New York (08:00 through December 21), December 18, 2026 through January 26, 2027: 40 runs (schedule `fbs-results-daily`, parameter `ResultsScheduleState`, default DISABLED) | `fbs-results` (`infra/cloud-results.yaml`) |
 | Six alarms | Weekly execution failures and timeouts; errors in the monitoring, review, planner and results functions | monitoring, planner, results |
 
 The postseason weekly runs fire at 13:07 on Mondays and Thursdays. The 12:37
 results job finishes before them: its 900-second timeout ends it by 12:52. This
-matters because the ingestion function allows one invocation at a time. Between
-the Tuesday and Wednesday deploys, results still run at 08:00 and the weekly
-runs at 13:07, so the order holds. The last results firing, Tuesday, January 26
+matters because the ingestion function allows one invocation at a time. The last results firing, Tuesday, January 26
 at 12:37, captures the January 25 championship's final score; its date is the
 job's last date, and it reads every planner run through
 `fbs-sched-2026-p01-20270125`. The results code has no fixed time of day: the
@@ -805,9 +802,9 @@ time, and a same-day weekly run (13:07) is stored after `as_of`, so the next
 day's run picks it up, as before.
 
 The weekly worker's stack owns no alarm and needs no change, so this work does
-not update it. Its runtime pin is still set outside CloudFormation (see
-[First postseason run](#first-postseason-run-2026-12-17)); the template change is
-planned in [Model registry and pins (planned deploy)](#model-registry-and-pins-planned-deploy).
+not update it. Its runtime pin was first set outside CloudFormation (see
+[First postseason run](#first-postseason-run-2026-12-17)) and is now in its
+template; see [Model registry and pins](#model-registry-and-pins).
 
 ### Runtime pins
 
@@ -1132,8 +1129,8 @@ games scored as a pass.
 | Item | State |
 | --- | --- |
 | Rule `fbs-monitoring-after-run` | **ENABLED** (parameter-only update; target `fbs-pipeline-monitoring`) |
-| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET (moves to 12:37 ET with the December 23 change) |
-| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET; moves to 13:07 ET with the December 22 deploy) |
+| Schedule `fbs-results-daily` | **ENABLED** (parameter-only update); `cron(0 8 * * ? *)` America/New_York, December 18, 2026 through January 26, 2027; first firing Fri Dec 18, 2026 08:00 ET (moved to 12:37 ET on December 21) |
+| Planner schedules | unchanged (`fbs-weekly-planner-postseason-monthu` ENABLED, next Mon Dec 21 09:00 ET; moved to 13:07 ET on December 21) |
 
 **Email delivery.** The alarm test forced `fbs-results-errors` to ALARM at
 20:34:40 ET with a test reason; it returned to OK at 20:35:22 ET. Hampton
@@ -1144,24 +1141,24 @@ one OK email when it was created (20:25 ET).
 topic) and the weekly worker's runtime pin (still set outside CloudFormation)
 move into templates in the next change, together with the Model Registry and the
 registered model pin. See
-[Model registry and pins (planned deploy)](#model-registry-and-pins-planned-deploy).
+[Model registry and pins](#model-registry-and-pins).
 
-## Model registry and pins (planned deploy)
+## Model registry and pins
 
-Built offline on `feature/model-registry` (December 17–18, 2026). **Nothing in
-this section is deployed.** Redacted evidence is in ignored
-`data/processed/phase2b2-offline/`.
+Built offline on `feature/model-registry` (December 17–18, 2026; redacted evidence
+in ignored `data/processed/phase2b2-offline/`) and deployed on December 21, 2026
+(see [Deployment record (registry and pins)](#deployment-record-registry-and-pins)).
 
-| Piece | State on the branch |
+| Piece | State |
 | --- | --- |
-| Model Registry stack `infra/cloud-model-registry.yaml` (group `fbs-win-probability`, one version of model `13af20a7…`) | Built; version starts `PendingManualApproval` |
-| Planner model pin (registry lookup at plan time, fail closed) | Built |
-| Worker pin check (entry point `src.pipeline.registered_weekly.handler`) | Built |
-| Weekly worker runtime pin in `infra/cloud-weekly.yaml` | Built |
-| Retire the Week 14/15 schedules from `infra/cloud-weekly-planner.yaml` | Built |
-| Review closing reason `expected_change` | Built |
-| Skip emails for reviewed repeat warnings (`ReviewedWarnings`) | Built; defaults to `[]`, which suppresses nothing |
-| Human review of the December 17 drift warnings | Drafted, **not recorded** |
+| Model Registry stack `infra/cloud-model-registry.yaml` (group `fbs-win-probability`, one version of model `13af20a7…`) | Deployed; version 1 `Approved` |
+| Planner model pin (registry lookup at plan time, fail closed) | Deployed |
+| Worker pin check (entry point `src.pipeline.registered_weekly.handler`) | Deployed |
+| Weekly worker runtime pin in `infra/cloud-weekly.yaml` | Deployed |
+| Retire the Week 14/15 schedules from `infra/cloud-weekly-planner.yaml` | Deployed |
+| Review closing reason `expected_change` | Deployed |
+| Skip emails for reviewed repeat warnings (`ReviewedWarnings`) | Deployed; set to the December 17 drift review |
+| Human review of the December 17 drift warnings | Recorded December 21 (19:11 ET) |
 
 ### SageMaker job versus the approved model
 
@@ -1372,7 +1369,7 @@ the monitoring report, but it is not emailed again while the review is in force.
 - **Turning it off.** Set `ReviewedWarnings` back to `[]` with a parameter-only
   update. Review records are append-only and stay.
 
-### Drift review draft (not recorded)
+### Drift review draft (recorded December 21)
 
 The draft is in ignored `data/processed/phase2b2-offline/drift-review-draft.json`:
 the note, six review transitions (acknowledged → investigating → closed with
@@ -1392,6 +1389,9 @@ and expired at 2027-01-26T05:00Z. The same chain closed as `false_positive`
 covered nothing.
 
 ### Deploy plan
+
+The plan as written before the deploy. It ran on Monday, December 21 instead; see
+[Deployment record (registry and pins)](#deployment-record-registry-and-pins).
 
 **When.** Only after Hampton has verified the Monday, December 21 run, inside one
 window with no scheduled firing: **Tuesday, December 22**, after the 08:00
@@ -1535,7 +1535,7 @@ request is unchanged. Without the pin, the worker refuses at stage
 notebook demo) builds requests without the pin, so it cannot start a new run
 until it adds one. That change is not on this branch.
 
-### Results schedule change (Wednesday, December 23)
+### Results schedule change (planned for December 23, deployed December 21)
 
 A separate, template-only update of the `fbs-results` stack that moves
 `fbs-results-daily` from 08:00 to 12:37 New York. It needs nothing from the
@@ -1571,6 +1571,103 @@ Tuesday deploy.
 
 **Rollback.** A template-only change set back to `cron(0 8 * * ? *)`. A
 same-day firing at the other time reuses that day's token.
+
+### Deployment record (registry and pins)
+
+Deployed from `feature/model-registry` on Monday, December 21, 2026, running as
+`hampton-admin`. Times below are UTC; 00:00 to 00:18 on December 22 is 19:00 to
+19:18 ET on December 21. Hampton approved running it that day instead of Tuesday,
+and approved each change set, the archive upload, the approval commit and the
+review records before they ran. Redacted evidence is in ignored
+`data/processed/registry-deploy-20261221/`.
+
+**Preflight.** No execution was running, and that day's 09:00 run
+(`fbs-sched-2026-p01-20261221`) had succeeded. 578 tests passed, and the bridge
+check printed `BRIDGE OK f2f5554015ec` under Python 3.14.10. After the StartDate
+fix, 579 tests and the bridge check passed.
+
+**Change sets.** None replaced a resource.
+
+| Step | Stack | Executed | Result | Changes |
+| --- | --- | --- | --- | --- |
+| 2 | `fbs-model-registry` | 12-21 17:14:40 | CREATE_COMPLETE | Add `ModelGroup`, `ModelVersion` (`PendingManualApproval`) |
+| 3 | `fbs-model-registry` | 12-21 17:40:29 | UPDATE_COMPLETE | Modify `ModelVersion` to `Approved` (commit `98b2204`) |
+| 4, first try | `fbs-weekly-planner` | 12-21 18:15:19 | **UPDATE_ROLLBACK_COMPLETE** | none kept; see below |
+| 4 | `fbs-weekly-planner` | 12-21 19:28:03 | UPDATE_COMPLETE | Modify `PlannerRole`, `PlannerErrorsAlarm`, `PostseasonRecurringSchedule`; Remove `Week14ProofSchedule`, `Week14BackupSchedule`, `TuesdaySchedule`; new parameter `AlertTopicArn` |
+| 5 | `fbs-weekly-pipeline` | 12-21 19:31:25 | UPDATE_COMPLETE | Modify `Weekly` (code, handler, runtime pin) |
+| 6 | `fbs-weekly-planner` | 12-22 00:04:47 | UPDATE_COMPLETE | Modify `Planner` (code) |
+| 7 | `fbs-cloud-monitoring` | 12-22 00:08:55 | UPDATE_COMPLETE | Modify `Monitor` (code, `REVIEWED_WARNINGS` = `[]`) and `Review` (code) |
+| 9 | `fbs-cloud-monitoring` | 12-22 00:15:58 | UPDATE_COMPLETE | Modify `Monitor` (`REVIEWED_WARNINGS` only) |
+| 10 | `fbs-results` | 12-22 00:17:24 | UPDATE_COMPLETE | Modify `ResultsSchedule` (time, description, StartDate removed) |
+
+Between steps 5 and 6 the worker required a pin that the planner did not yet
+send. No schedule fired in that window.
+
+**Two problems found on the way.**
+
+- **StartDate.** The first step 4 change set rolled back because Scheduler
+  refused the schedule's past StartDate. The rollback restored the stack, the
+  schedules and the alarms exactly. Commit `59ec416` removed StartDate from both
+  recurring schedules (see [Schedules](#schedules-planner-stack-both-default-to-disabled)).
+- **`.DS_Store`.** The saved worker and monitoring dependency folders had each
+  gained a Finder `.DS_Store` file, which the packagers would have put in the
+  ZIP. Both ZIPs were built from filtered copies instead, and each ZIP's file
+  list was compared with the deployed one before upload. The packagers do not
+  refuse such files yet.
+
+**Registry.** The archive (42,499 bytes, SHA-256 `a7f33d66…4eac`) was uploaded
+once at 17:12:18 to the key above and read back byte-identical. Version 1 is
+`Approved` and `Completed` with the 18 metadata values, and it is the only
+Approved version. The planner's lookup, run locally with a read-only client,
+returned version 1, model `13af20a7…` and artifact `61089670…2882`. The account
+had no SageMaker endpoint or model after step 2.
+
+**Code.** Each Lambda `CodeSha256` equals its ZIP.
+
+| Function | ZIP SHA-256 | Previous | Files changed | Runtime |
+| --- | --- | --- | --- | --- |
+| `fbs-weekly-pipeline` | `e40488405f28dec8f671147f39935129f27d2eb62c2ce682eeb23ab179ca3f1a` | `e23f56d5…` | adds `registered_weekly.py` | Manual, v118 |
+| `fbs-weekly-planner` | `8494e1bde68aed1c01810cd53113345f20a3b1a25e5efcca1766f482abdcab2f` | `1f712589…` | `weekly_planner.py` | FunctionUpdate (not pinned) |
+| `fbs-pipeline-monitoring`, `fbs-monitoring-review` | `82e69082236cddade8f75ff906e333fcda574a00e8f9604ecf953fdd26041000` | `859da157…` | `cloud_monitoring.py`, `cloud_review.py`, `monitor_contract.py` | Manual, v118 |
+| `fbs-results` | `859da157ba603cb73acedf492c9a36d57c514c289b944acaffe65e7752cf6adb` | same | not updated | Manual, v118 |
+
+The run identity did not change: the branch code recomputes the December 21 run
+ID (`149e8a18…f35b`) from that execution's input.
+
+**Drift review.** Six reviews were recorded through `fbs-monitoring-review` under
+review ID `54742859168b6d1f1304512a47f9b33a80f5f3228951ba27778abe947162b235`,
+reviewer Hampton Abbott, `simulation: false`. Each was read back and its hash
+checked.
+
+| Alert | Seq | Action, reason | Time (12-22) | Record SHA-256 |
+| --- | --- | --- | --- | --- |
+| `d906417e…` (home_field) | 1 | acknowledged, `investigation_requested` | 00:11:20 | `d675db0b5403344a177d9a0e3f01afd5780185d0da9ec47158306fb11268c4b5` |
+| `d906417e…` | 2 | investigating, `evidence_checked` | 00:11:25 | `f10b9a21e9fba10165fdec196d6f18bb47fe0d207791a0b28d52eeb161dede0a` |
+| `d906417e…` | 3 | closed, `expected_change` | 00:11:27 | `0740f0301fb37ac6a595c800066f94c31d285292e029a614baa77b6396f87d06` |
+| `595dd5cc…` (prior_win_pct_diff) | 1 | acknowledged, `investigation_requested` | 00:11:29 | `64120918c4238a88105a85b5eac4f10c96fd99e0fa9bdd0e3ac38d5188145e02` |
+| `595dd5cc…` | 2 | investigating, `evidence_checked` | 00:11:32 | `ce60d49c54ad16f50377b0f76011fd6a53d9c2e83ee7537998bb4bfe6bab6bb8` |
+| `595dd5cc…` | 3 | closed, `expected_change` | 00:11:34 | `558160b520de4a06e1d934dad2a496247e03658c134602ee3111140286ff5264` |
+
+The December 21 run raised three warnings of its own before suppression was on:
+the same two drift codes (`7cf85881…`, `8b29c9e0…`) and `exclusion_rate`
+(`d162c6e6…`). This review does not close them.
+
+**Verification (read-only, after step 10).**
+
+| Check | Result |
+| --- | --- |
+| Stacks | All ten are in a complete state |
+| Drift detection | All ten IN_SYNC. CloudFormation cannot check the alert stack's email subscription and topic policy, or one data-preparation resource |
+| `fbs-weekly-planner-postseason-monthu` | ENABLED, `cron(7 13 ? * MON,THU *)` America/New_York, no StartDate, EndDate 2027-01-26T05:00Z |
+| `fbs-results-daily` | ENABLED, `cron(37 12 * * ? *)` America/New_York, no StartDate, EndDate 2027-01-27T05:00Z |
+| Next firings | Scheduler does not return a next firing time. By the stored expressions they are expected Thursday, December 24 13:07 ET and Tuesday, December 22 12:37 ET |
+| Retired schedules | All three gone; `-postseason-first` unchanged |
+| Alarms | All six, planner errors included: actions enabled, ALARM and OK to `fbs-pipeline-alerts`, state OK |
+| Suppression, dry run on the live value | For a December 24 report, covers both drift codes and not `exclusion_rate`; expires at 2027-01-26T05:00Z |
+
+**Not yet proven.** No scheduled run has used the new code. The first are the
+Tuesday, December 22 12:37 results run and the Thursday, December 24 13:07
+weekly run; check them against **Verification** in the [Deploy plan](#deploy-plan).
 
 ## Operator access
 
