@@ -41,7 +41,7 @@ do not bypass loading checks, update predecessors or refit to force compatibilit
 
 Worker reads are limited to project raw/capture history, its weekly ledger, the
 explicit protected model/claim/completion and original approved dataset/preparation.
-Only `initial-demo/weekly/runs/` permits worker writes, with conditional creation.
+Only `<prefix>/weekly/runs/` permits worker writes, with conditional creation.
 Only the existing ingestion function can be invoked. No secret access, model/data
 overwrite, deletion, bucket-setting mutation, Athena query or training permission
 is added. Prefix-conditioned list probes cover weekly/ingestion ledgers and the
@@ -81,7 +81,7 @@ The original ignored proposal and approval hashes remain in
 template, call trace and IAM simulations are in
 `data/processed/pm05c-recovery-20261120/`. Exact account/bucket/profile,
 parameters, reviewed artifact location and six smoke events are private there.
-Artifact key: `initial-demo/cloud-artifacts/cloud-weekly/<ZIP_SHA256>.zip` in
+Artifact key: `<prefix>/cloud-artifacts/cloud-weekly/<ZIP_SHA256>.zip` in
 `<FBS_S3_BUCKET>`. The schedule stays disabled. No existing resource/permission
 changes were made beyond the approved worker raw-listing correction. For future
 approved work, recompute proposal/template/ZIP/dependency/implementation
