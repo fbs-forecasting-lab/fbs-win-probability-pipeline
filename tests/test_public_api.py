@@ -211,6 +211,18 @@ class Fixture(unittest.TestCase):
 
 
 class DocumentTests(Fixture):
+    def test_registered_model_record_in_a_run_folder_is_never_read_and_changes_nothing(self):
+        before = self.document()
+        world, reads = self.world, []
+        for key in [k for k in world.objects if k.startswith('weekly/runs/') and k.endswith('/complete.json')]:
+            folder = key.rsplit('/', 1)[0]
+            world.put(folder + '/registered_model.json', encode({'schema_version': 1, 'registered_model': {}}))
+        original = world.get
+        world.get = lambda key: reads.append(key) or original(key)
+        self.assertEqual(self.document(), before)
+        self.assertTrue(reads)
+        self.assertFalse([k for k in reads if k.endswith('registered_model.json')])
+
     def test_schema_shape(self):
         document = self.document()
         self.assertEqual(set(document), TOP_LEVEL)
@@ -669,11 +681,19 @@ class PackagingTests(unittest.TestCase):
         self.refuses(lambda t: function(t)['Environment']['Variables'].update(CFBD_SECRET_ARN='x'))
         self.refuses(lambda t: t['Resources']['ErrorsAlarm']['Properties'].update(AlarmActions=[]))
 
-    def test_pin_equals_the_monitoring_template(self):
+    def test_pin_equals_the_shared_constant_and_every_pinned_template(self):
         pin = self.template['Resources']['PublicApi']['Properties']['RuntimeManagementConfig']
-        monitoring = json.loads((ROOT / 'infra/cloud-monitoring.yaml').read_text())['Resources']['Monitor']['Properties']
-        self.assertEqual(pin, monitoring['RuntimeManagementConfig'])
+        self.assertEqual(pin, packaging.weekly.RUNTIME_PIN)
         self.assertEqual(pin['UpdateRuntimeOn'], 'Manual')
+        for name, function in (('cloud-weekly', 'Weekly'), ('cloud-monitoring', 'Monitor'), ('cloud-monitoring', 'Review'),
+                               ('cloud-results', 'Results')):
+            other = json.loads((ROOT / f'infra/{name}.yaml').read_text())['Resources'][function]['Properties']
+            self.assertEqual(pin, other['RuntimeManagementConfig'], name)
+
+    def test_notes_give_the_results_schedule_time(self):
+        schedule = json.loads((ROOT / 'infra/cloud-results.yaml').read_text())['Resources']['ResultsSchedule']['Properties']
+        self.assertEqual(schedule['ScheduleExpression'], 'cron(37 12 * * ? *)')
+        self.assertIn('Results refresh once a day, shortly after 12:37 p.m. Eastern.', public_dashboard.NOTES)
 
     def test_role_reads_only_named_prefixes_and_lists_only_results(self):
         role = self.template['Resources']['PublicApiRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']
@@ -685,7 +705,8 @@ class PackagingTests(unittest.TestCase):
                     'cloud-modeling/models/${ModelId}/evaluation.json'):
             self.assertTrue(any(re.fullmatch(re.escape(p).replace(r'\*', '.*'), key) for p in reads), key)
         for key in ('raw/cfbd/games/season=2026/x.json', 'cloud-ingestion/runs/x/complete.json', 'monitoring/alerts/x/alert.json',
-                    'weekly/runs/' + 'a' * 64 + '/preparation/dataset/train.csv'):
+                    'weekly/runs/' + 'a' * 64 + '/preparation/dataset/train.csv',
+                    'weekly/runs/' + 'a' * 64 + '/registered_model.json'):
             self.assertFalse(any(re.fullmatch(re.escape(p).replace(r'\*', '.*'), key) for p in reads), key)
         listing, = [s for s in allows if 's3:ListBucket' in s['Action']]
         self.assertEqual(listing['Condition'], {'StringEquals': {'s3:prefix': [{'Fn::Sub': '${ProjectPrefix}/results/2026/'}]}})

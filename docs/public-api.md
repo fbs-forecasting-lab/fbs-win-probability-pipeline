@@ -14,7 +14,7 @@ see [Public dashboard API (planned deploy)](weekly-cloud-runbook.md#public-dashb
 | CORS | `GET` and `OPTIONS` from `https://hamptonabbott.com` and `https://www.hamptonabbott.com` (stack parameter `AllowedOrigins`) |
 | Rate limit | Stage throttling: burst 10, steady 5 requests per second; excess gets HTTP 429 |
 | Errors | `503` with `{"error": "temporarily_unavailable", "message": "..."}` and `Cache-Control: no-store`. No internal details are ever returned |
-| Freshness | Results refresh daily after the 08:00 ET results job; each week carries its own `scores_as_of`; `stale` is `true` when the newest results are more than 2 days old |
+| Freshness | Results refresh daily after the 12:37 ET results job; each week carries its own `scores_as_of`; `stale` is `true` when the newest results are more than 2 days old |
 
 A page should fetch once, show `attribution` and `disclaimer` next to the data, and show a notice
 when `stale` is `true`.

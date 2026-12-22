@@ -115,7 +115,7 @@ NOTES = ('Forecasts are retrospective: the model was trained on past seasons and
          'A few weeks of games are an early check, not proof; the 2025 holdout is a separate population.',
          'Week 13 shows each game\'s latest forecast stored before kickoff (67 games); the pre-registered '
          'Week 13 evaluation covered 63 of them with the same probabilities.',
-         'Results refresh once a day, shortly after 8:00 a.m. Eastern.')
+         'Results refresh once a day, shortly after 12:37 p.m. Eastern.')
 
 # Keys a public document must never contain (any depth), and fragments no key may contain.
 FORBIDDEN_KEYS = frozenset({'game_id', 'id', 'home_id', 'away_id', 'venue', 'venue_id', 'run_id', 'run_token',

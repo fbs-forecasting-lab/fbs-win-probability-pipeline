@@ -13,6 +13,7 @@ logging, any write or non-read permission, or a missing Manual v118 runtime pin.
 import argparse
 import ast
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -25,6 +26,11 @@ sys.path.insert(0, str(ROOT))
 
 from src.pipeline import public_dashboard
 
+spec = importlib.util.spec_from_file_location('weekly_packaging', ROOT / 'bin/package_cloud_weekly.py')
+weekly = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(weekly)
+# Python 3.14.10 (python:3.14.mainline.v118); defined once in the weekly packager.
+RUNTIME_PIN = weekly.RUNTIME_PIN
 TEMPLATE = ROOT / 'infra/cloud-public-api.yaml'
 SOURCE_FILES = ('src/__init__.py', 'src/pipeline/__init__.py', 'src/pipeline/public_dashboard.py',
                 'src/pipeline/cloud_public_api.py')
@@ -49,12 +55,6 @@ class TemplateError(ValueError):
 def require(condition, message):
     if not condition:
         raise TemplateError(message)
-
-
-def runtime_pin():
-    """The Manual v118 pin, copied from the deployed monitoring template."""
-    monitoring = json.loads((ROOT / 'infra/cloud-monitoring.yaml').read_text())
-    return monitoring['Resources']['Monitor']['Properties']['RuntimeManagementConfig']
 
 
 def _of_type(resources, kind):
@@ -107,7 +107,7 @@ def validate_template(template=None):
 
     (function,) = _of_type(resources, 'AWS::Lambda::Function').values()
     p = function['Properties']
-    require(p.get('RuntimeManagementConfig') == runtime_pin() and p['RuntimeManagementConfig'].get('UpdateRuntimeOn') == 'Manual',
+    require(p.get('RuntimeManagementConfig') == RUNTIME_PIN and p['RuntimeManagementConfig'].get('UpdateRuntimeOn') == 'Manual',
             'The function must carry the Manual v118 runtime pin.')
     require(p['Runtime'] == 'python3.14' and p['Handler'] == 'src.pipeline.cloud_public_api.handler', 'Wrong runtime or handler.')
     require(p['ReservedConcurrentExecutions'] == 2 and p['Timeout'] == 20 and p['MemorySize'] == 256,
