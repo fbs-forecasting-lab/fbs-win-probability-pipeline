@@ -14,7 +14,7 @@ see [Public dashboard API (planned deploy)](weekly-cloud-runbook.md#public-dashb
 | CORS | `GET` and `OPTIONS` from `https://hamptonabbott.com` and `https://www.hamptonabbott.com` (stack parameter `AllowedOrigins`) |
 | Rate limit | Stage throttling: burst 10, steady 5 requests per second; excess gets HTTP 429 |
 | Errors | `503` with `{"error": "temporarily_unavailable", "message": "..."}` and `Cache-Control: no-store`. No internal details are ever returned |
-| Freshness | Results refresh daily after the 12:37 ET results job; each week carries its own `scores_as_of`; `stale` is `true` when the newest results are more than 2 days old |
+| Freshness | Results refresh daily after the 12:37 ET results job; each week's `scores_as_of` says when its scores were fetched from CFBD; `stale` is `true` when the newest results are more than 2 days old |
 
 A page should fetch once, show `attribution` and `disclaimer` next to the data, and show a notice
 when `stale` is `true`.
@@ -33,7 +33,9 @@ The function reads only our own stored, hash-verified objects; it never calls CF
   (`results.json`, accepted only if its SHA-256 equals its receipt), newest first. **Each week comes
   entirely from the newest results object whose final-score capture for that week completed.** If
   the newest run's capture for a week failed, that week falls back to the last completed capture
-  and its `scores_as_of` says when those scores were read. A week shows `outcome_capture_pending`
+  and its games and metrics. Weeks 14 and 15 are captured once, and later runs reuse that capture.
+  Either way, `scores_as_of` is when the scores shown were fetched from CFBD (the capture's recorded
+  `retrieved_at`), not when a results run last used them. A week shows `outcome_capture_pending`
   only when no completed capture for it exists in any results object. Games, reasons and metrics of
   one week never mix two results objects. Each game's forecast, teams and neutral-site flag come
   from the weekly run that week's results object cites, checked against the hashes it recorded.
@@ -62,8 +64,8 @@ differ.
 | --- | --- | --- |
 | `schema_version` | integer | `1`. A breaking change gets a new version |
 | `generated_at` | string, UTC `YYYY-MM-DDTHH:MM:SSZ` | When this document was built |
-| `data_as_of` | string, UTC | Observation time of the newest results object: every final score was read at or before it. A week that fell back to an older capture has an earlier `scores_as_of` |
-| `stale` | boolean | `true` when `generated_at` is more than 2 days after `data_as_of` |
+| `data_as_of` | string, UTC | Observation time of the newest results object: every final score was fetched at or before it. It is a little later than the newest `scores_as_of`, and days later than that of a week whose capture was reused or fell back |
+| `stale` | boolean | `true` when `generated_at` is more than 2 days after `data_as_of`. It depends only on the newest results run, so an old `scores_as_of` never makes the page stale |
 | `season` | integer | `2026` |
 | `attribution` | string | `Data provided by CollegeFootballData.com.` Show it with the data |
 | `disclaimer` | string | `Model forecasts for analysis only; not betting advice. Not official NCAA, conference or school data.` Show it with the data |
@@ -99,8 +101,8 @@ differ.
 | `baseline` | object or null | `correct`, `accuracy`, `brier_score` and `log_loss` of the constant baseline on the same scored games |
 
 Each `season_summary.windows.*` entry also has `scores_as_of` (string, UTC, or null), the same value
-as that week's `weeks[].scores_as_of`; `overall` does not. The season totals add up the weeks, so when
-a week has fallen back, they combine captures read at different times.
+as that week's `weeks[].scores_as_of`; `overall` does not. The season totals add up the weeks, so they
+combine captures fetched at different times.
 
 The metrics are `null` until at least one game is scored. They are rounded to 4 decimals, and
 probabilities to 3. Unscored games are never counted as errors.
@@ -112,7 +114,7 @@ probabilities to 3. Unscored games are never counted as errors.
 | `window` | string | `week13`, `week14`, `week15` or `postseason` |
 | `label` | string | Display name, such as `Week 13` or `Postseason (bowls and playoff)` |
 | `season_type` | string | `regular` or `postseason` |
-| `scores_as_of` | string, UTC, or null | When this week's final scores were read: the Week 13 capture time, or the `as_of` of the results object this week came from. `null` when no completed capture exists for the week yet (its games show `outcome_capture_pending`). Show it as "Scores as of …" |
+| `scores_as_of` | string, UTC, or null | When this week's final scores were fetched from CFBD. A finished week keeps its original time, because later results runs reuse its capture. `null` when no completed capture exists for the week yet (its games show `outcome_capture_pending`). Show it as "Scores as of …" |
 | `week` | integer | CFBD week number (`1` for the whole postseason) |
 | `games` | array | Games ordered by kickoff, then home team |
 

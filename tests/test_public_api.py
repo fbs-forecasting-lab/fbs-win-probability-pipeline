@@ -32,6 +32,7 @@ spec.loader.exec_module(packaging)
 BUCKET, PREFIX = 'fictional-course-bucket', 'project'
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 AS_OF = '2026-12-19T13:00:00Z'
+FETCHED = '2026-12-19T12:59:00Z'  # the newest object's own final-score captures
 B = public_dashboard.BASELINE_HOME_PROBABILITY
 EVALUATION = {'constant_training_home_win_rate': B, 'evaluation_seasons': [2025], 'count': 740,
               'model': {'accuracy': 0.6648648648648648, 'brier_score': 0.21061287148858282, 'log_loss': 0.6096025525960278},
@@ -126,7 +127,10 @@ class World:
         holdout = {k: EVALUATION['model'][k] for k in ('brier_score', 'log_loss')}
         outcomes = {w: rows for w, rows in outcomes.items() if w not in failed}
         scored = results.score(forecasts, outcomes, as_of, holdout, pending_windows=tuple(failed))
-        sources = {w: {'capture_token': 'fbs-results-2026-x', 'state': 'failed' if w in failed else 'completed'}
+        # As in the results job, a completed capture records when CFBD was read; every row carries that time.
+        sources = {w: {'capture_token': 'fbs-results-2026-x', 'state': 'failed'} if w in failed else
+                   {'capture_token': 'fbs-results-2026-x', 'state': 'completed',
+                    'retrieved_at': max((r['observed_at'] for r in outcomes.get(w, [])), default=as_of)}
                    for w in results.WINDOWS}
         document = results.document(token, as_of, self.reference, holdout, scored, sources, runs, excluded)
         document['alert_references'] = []
@@ -141,11 +145,12 @@ class World:
         return document
 
 
-def build_world(newest_failed=(), older_failed=(), include_newest=True):
+def build_world(newest_failed=(), older_failed=(), include_newest=True, reused=None):
     """A season in miniature that exercises every status and several reasons.
 
     newest_failed / older_failed name results windows whose final-score capture failed in the newest
     (Dec 19) or the older (Dec 18) results object; include_newest=False leaves only the older one.
+    reused maps a results window to the earlier fetch time of the capture the newest object reused.
     """
     world = World()
     world.model()
@@ -177,10 +182,12 @@ def build_world(newest_failed=(), older_failed=(), include_newest=True):
     r15, m15, e15 = world.run('fbs-sched-2026-w15', 'week15', [g15], '2026-12-07T17:00:00Z')
     rp, mp, ep = world.run('fbs-sched-2026-p01-20261217', 'postseason', [p1, p2], '2026-12-17T21:31:00Z',
                            rejected=[(x_post, ['prediction_target_completed'])])
-    observed = '2026-12-19T12:59:00Z'
+    observed = FETCHED
     outcomes = {'week14': [outcome(g14a, 14, 21, 14, observed), outcome(g14b, 14, 17, 31, observed, swap=True)],
                 'week15': [outcome(g15, 15, 0, 0, observed, completed=False)],
                 'postseason': [outcome(p1, 1, 0, 0, observed, completed=False), outcome(p2, 1, 24, 27, observed)]}
+    for window, fetched in (reused or {}).items():
+        outcomes[window] = [dict(row, observed_at=fetched) for row in outcomes[window]]
     # An older results object and a newer, unfinished one (claim only) must both be ignored.
     # The older object saw only the first Week 14 game final: the second shows no final record there.
     earlier = [dict(outcomes['week14'][0], observed_at='2026-12-18T12:59:00Z')]
@@ -295,13 +302,64 @@ class DocumentTests(Fixture):
     def test_newest_completed_results_object_is_used(self):
         document = self.document()
         self.assertEqual(document['data_as_of'], AS_OF)  # not the older 20261218 object or the claim-only 20261220
-        self.assertEqual([w['scores_as_of'] for w in document['weeks']], ['2026-11-30T14:18:17Z', AS_OF, AS_OF, AS_OF])
+
+    def scores_as_of(self, document):
+        values = {w['window']: w['scores_as_of'] for w in document['weeks']}
+        self.assertEqual(values, {w: s['scores_as_of'] for w, s in document['season_summary']['windows'].items()})
+        return values
+
+    def test_scores_as_of_is_the_fetch_time_of_a_fresh_capture(self):
+        document = self.document()
+        self.assertEqual(self.scores_as_of(document), {'week13': '2026-11-30T14:18:17Z', 'week14': FETCHED,
+                                                       'week15': FETCHED, 'postseason': FETCHED})
+        self.assertLess(FETCHED, document['data_as_of'])  # the results run finished after it read the scores
+
+    def test_scores_as_of_of_a_reused_capture_is_its_original_fetch_time(self):
+        reused = {'week14': '2026-12-17T13:00:57.882792Z', 'week15': '2026-12-15T13:01:24.338112Z'}
+        document = self.document(world=build_world(reused=reused)[0])
+        self.assertEqual(self.scores_as_of(document),
+                         {'week13': '2026-11-30T14:18:17Z', 'week14': '2026-12-17T13:00:57Z',
+                          'week15': '2026-12-15T13:01:24Z', 'postseason': FETCHED})
+        # Only the times differ: the same games, scores and metrics as a fresh capture.
+        fresh = self.document()
+        for value in (document, fresh):
+            for week in value['weeks']:
+                del week['scores_as_of']
+            for scope in value['season_summary']['windows'].values():
+                del scope['scores_as_of']
+        self.assertEqual(document, fresh)
+
+    def test_reused_or_fallback_captures_never_change_the_stale_flag(self):
+        as_of = datetime(2026, 12, 19, 13, 0, tzinfo=timezone.utc)
+        old = '2026-12-16T13:00:00Z'  # already more than two days before the newest results run
+        for name, world in (('reused', build_world(reused={'week14': old, 'week15': old})[0]),
+                            ('fallback', build_world(newest_failed=('week14',))[0])):
+            with self.subTest(name):
+                current = self.document(now=as_of + timedelta(days=2), world=world)
+                self.assertEqual((current['data_as_of'], current['stale']), (AS_OF, False))
+                self.assertTrue(self.document(now=as_of + timedelta(days=2, seconds=1), world=world)['stale'])
+
+    def test_completed_capture_without_a_valid_fetch_time_is_refused(self):
+        original = results.document
+        def altered(change):
+            def build(token, as_of, reference, holdout, scored, sources, runs, excluded):
+                change(sources['week14'])
+                return original(token, as_of, reference, holdout, scored, sources, runs, excluded)
+            return build
+        for name, change in (('missing', lambda s: s.pop('retrieved_at', None)),
+                             ('after the results run', lambda s: s.update(retrieved_at='2026-12-19T13:00:01Z')),
+                             ('not the scored rows', lambda s: s.update(retrieved_at='2026-12-17T12:00:00Z'))):
+            with self.subTest(name), patch.object(results, 'document', altered(change)):
+                world = build_world()[0]
+                with self.assertRaises(DashboardError):
+                    self.document(world=world)
 
     def test_window_whose_newest_capture_failed_falls_back_to_the_last_completed_capture(self):
         document = self.document(world=build_world(newest_failed=('week14',))[0])
         self.assertEqual(document['data_as_of'], AS_OF)
+        # The Dec 18 capture's own fetch time, a minute before that results run's as_of.
         self.assertEqual([w['scores_as_of'] for w in document['weeks']],
-                         ['2026-11-30T14:18:17Z', '2026-12-18T13:00:00Z', AS_OF, AS_OF])
+                         ['2026-11-30T14:18:17Z', '2026-12-18T12:59:00Z', FETCHED, FETCHED])
         w14 = {g['home_team']: g for g in self.games(document, 'week14')}
         self.assertEqual((w14['Home D']['status'], w14['Home D']['correct']), ('scored', True))
         self.assertEqual(w14['Home E']['reason_codes'], ['no_final_record'])  # what the Dec 18 object recorded
@@ -309,7 +367,7 @@ class DocumentTests(Fixture):
         self.assertNotIn('outcome_capture_pending', json.dumps(document))
         windows = document['season_summary']['windows']
         self.assertEqual((windows['week14']['scores_as_of'], windows['week14']['scored'], windows['week14']['correct']),
-                         ('2026-12-18T13:00:00Z', 1, 1))
+                         ('2026-12-18T12:59:00Z', 1, 1))
         self.assertEqual((windows['postseason']['scored'], windows['postseason']['upcoming']), (1, 1))  # still the newest
 
     def test_window_with_no_completed_capture_anywhere_shows_pending(self):
@@ -324,7 +382,7 @@ class DocumentTests(Fixture):
         self.assertEqual(w14['Home F']['reason_codes'], ['missing_away_history'])
         summary = document['season_summary']['windows']['week14']
         self.assertEqual((summary['scored'], summary['brier_score'], summary['scores_as_of']), (0, None, None))
-        self.assertEqual(document['season_summary']['windows']['week15']['scores_as_of'], AS_OF)
+        self.assertEqual(document['season_summary']['windows']['week15']['scores_as_of'], FETCHED)
 
     def test_fallback_never_mixes_two_results_objects_within_one_window(self):
         fallback = self.document(world=build_world(newest_failed=('week14',))[0])

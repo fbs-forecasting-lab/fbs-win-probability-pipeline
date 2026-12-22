@@ -7,8 +7,9 @@ job verifies it:
 - results objects are found from ``results/2026/<token>/complete.json`` and taken newest first by
   storage time; each ``results.json`` is accepted only if its SHA-256 equals its receipt's
   ``results_sha256``. Each results window (Week 14, Week 15, postseason) comes entirely from the
-  newest object in which that window's final-score capture completed, and carries that object's
-  ``as_of`` as ``scores_as_of``. Only a window with no completed capture in any object shows
+  newest object in which that window's final-score capture completed. Its ``scores_as_of`` is the
+  time that capture was fetched from CFBD (the recorded ``retrieved_at``), which is earlier than the
+  object's ``as_of`` when the results job reused an earlier day's capture. Only a window with no completed capture in any object shows
   ``outcome_capture_pending`` (from the newest object). Rows and metrics of one window never mix
   two objects;
 - each weekly run used for a game is accepted only if its summary hashes to the value the results
@@ -447,21 +448,37 @@ def capture_completed(document, window):
     return (document['windows'][window].get('outcome_source') or {}).get('state') == 'completed'
 
 
+def scores_fetched_at(document, window):
+    """When this window's final scores were fetched from CFBD, as its completed capture recorded.
+
+    Regular weeks reuse one capture on later days, so this can be days before the object's as_of. Every
+    game scored in the window must have been observed at exactly that time.
+    """
+    fetched = document['windows'][window]['outcome_source'].get('retrieved_at')
+    if not isinstance(fetched, str) or instant(fetched) > instant(document['as_of']):
+        raise DashboardError('A completed capture has no valid fetch time.')
+    if any(g['observed_at'] != fetched for g in document['games'] if g['window'] == window):
+        raise DashboardError('A scored game was not observed at its capture fetch time.')
+    return fetched
+
+
 def choose_windows(newest, older):
     """Per results window, the newest object whose final-score capture for that window completed.
 
     older yields the remaining objects newest first and is read only while a window still lacks a
     completed capture. A window with no completed capture anywhere uses the newest object (its games
-    then show outcome_capture_pending) and has no scores_as_of. Each window comes from exactly one object.
+    then show outcome_capture_pending) and has no scores_as_of. Each window comes from exactly one object,
+    and its scores_as_of is that object's capture fetch time, not the time of the results run.
     """
-    chosen = {w: {'results': newest, 'scores_as_of': newest['as_of']} for w in RESULT_WINDOWS if capture_completed(newest, w)}
+    chosen = {w: {'results': newest, 'scores_as_of': scores_fetched_at(newest, w)}
+              for w in RESULT_WINDOWS if capture_completed(newest, w)}
     remaining = [w for w in RESULT_WINDOWS if w not in chosen]
     while remaining:
         document = next(older, None)
         if document is None:
             break
         for window in [w for w in remaining if capture_completed(document, w)]:
-            chosen[window] = {'results': document, 'scores_as_of': document['as_of']}
+            chosen[window] = {'results': document, 'scores_as_of': scores_fetched_at(document, window)}
             remaining.remove(window)
     for window in remaining:
         chosen[window] = {'results': newest, 'scores_as_of': None}

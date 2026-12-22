@@ -1760,7 +1760,7 @@ bundle bytes.
 
 - Tests: 614, all pass. The packager now takes the runtime pin from the weekly packager's shared
   constant, and the public notes give the 12:37 results time.
-- Package (`package-v4/`, supersedes `package-v3/`): 16,570 bytes, SHA-256
+- Package (`package-v4/`, supersedes `package-v3/`; itself superseded below): 16,570 bytes, SHA-256
   `87acd28e42298ff51f7b9536183fff93364af04c0945b6ad8968d771ca55b66a`. Five files:
   `public_data/week13_outcomes.json`, `src/__init__.py`, `src/pipeline/__init__.py`,
   `src/pipeline/cloud_public_api.py` and `src/pipeline/public_dashboard.py`. Not uploaded.
@@ -1772,6 +1772,31 @@ bundle bytes.
   it yet. The next results run should.
 - All 30 objects the builder read are allowed by the template's read statements. It never reads
   `registered_model.json`. No stored run folder has that file yet; a unit test covers one that does.
+
+### Offline evidence after the `scores_as_of` fix (December 22, 2026)
+
+`scores_as_of` is now the time each window's final scores were fetched from CFBD (the capture's
+`retrieved_at`, already in the results object), not the time of the results run that used them.
+There is no new S3 read or permission, and `stale` still depends only on the newest results run.
+
+- Tests: 618, all pass (4 new: fresh and reused captures, the stale flag, and refusal of a
+  completed capture without a valid fetch time; the fallback test now expects the fetch time).
+- **Package to deploy** (`package-v5/`, supersedes `package-v4/`): 16,867 bytes, SHA-256
+  `5f19a57c06e543ca7dc593ba8c0360fef6093dd805148a98d41dc7c1c8785169`. The same five files; the
+  rebuild is byte-identical. Not uploaded.
+- Preview (`preview-v5/`, read-only, as of 2026-12-22T17:37:39Z): 124 games, 117 forecasts,
+  83 scored, 50 correct, 9 unscored, 32 upcoming. All Week 13 checks are `true`; leak scan and
+  forbidden-key check clean. Apart from `scores_as_of` (and `generated_at`), it equals the preview
+  built from the same objects before the fix.
+
+| Window | `scores_as_of` | Capture |
+| --- | --- | --- |
+| Week 13 | 2026-11-30T14:18:17Z | Bundled November 30 capture (unchanged) |
+| Week 14 | 2026-12-20T13:00:57Z | December 20, reused since |
+| Week 15 | 2026-12-18T13:01:24Z | December 18, reused since |
+| Postseason | 2026-12-22T17:37:38Z | December 22, fresh |
+
+The December 22 results object is the first to cite the December 21 forecast run.
 
 ### Deploy plan
 
@@ -1831,7 +1856,8 @@ independent: no existing stack, schedule or function changes.
      https://hamptonabbott.com`. The same request with `Origin: https://example.com` returns no
      allow-origin header.
    - In `/aws/lambda/fbs-public-api`, read the first `REPORT` line: `Duration` well under the 20,000 ms timeout
-     and `INIT_START` on `python:3.14.mainline.v118`. Check each week's `scores_as_of`. Confirm there is no `dashboard_build_failed`
+     and `INIT_START` on `python:3.14.mainline.v118`. Check each week's `scores_as_of`: Weeks 13 to
+     15 as in the table above, the postseason from the newest completed capture. Confirm there is no `dashboard_build_failed`
      line.
 6. **Alarm check.**
    - `fbs-public-api-errors` exists with actions enabled, AlarmActions and OKActions equal to the
