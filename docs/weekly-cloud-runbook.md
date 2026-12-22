@@ -1928,6 +1928,29 @@ confirmed that both emails arrived. An earlier OK email, at 13:31 ET, came from 
 API Gateway publishes `5xx` with only the `ApiId` dimension, as the alarm expects; the metric was not
 listed right after the deploy and appeared within a few minutes.
 
+### Deployment record (public note correction)
+
+Deployed from `fix/public-api-note` at `aa9c005` on Tuesday, December 22, 2026, running as
+`hampton-admin`. Hampton approved the upload and the change set before each ran. Only the first entry
+of `notes` changed. It now says each forecast shown was stored before kickoff, and that this is a
+demonstration because the first publication time of the 2022-2024 training data can't be verified.
+The status flags are unchanged. Evidence is in ignored `data/processed/public-api-note-20261222/`.
+
+| Item | Value |
+| --- | --- |
+| Basis for the note | Both selection rules (Week 13 here, the other weeks in the results job) keep only forecasts stored strictly before their kickoff. All 117 probabilities shown on December 22 were; the closest was stored 1.97 hours before |
+| Tests | 618, all pass |
+| Change set `note-20261222` | One `Modify`, the function's `Code.S3Key`, no replacement. Only `CodeKey` changed; UPDATE_COMPLETE 18:54:53 UTC |
+| ZIP SHA-256 | `99c05574893bf126966bf8de8eae62ef101a83e3d9e10ea86eaf8fbd6b80eeea` (16,907 bytes, the same five files; only `public_dashboard.py` differs) |
+| Code key | `<prefix>/cloud-artifacts/cloud-public-api/99c05574893bf126966bf8de8eae62ef101a83e3d9e10ea86eaf8fbd6b80eeea.zip` in `<bucket>`; written once, read back identical |
+| Lambda `CodeSha256` | `mcBVdIk78SaWa/jejq5i7xAag+PZ4Q6obq+PvWuA7uo=` (matches the ZIP); runtime still `Manual`, v118 |
+| Live check | 200 with the new note; otherwise equal to the previous response and to a fresh preview, apart from `generated_at`; leak scan clean |
+| CORS | All three allowed origins still allowed; `https://example.com` not |
+| First (cold) request | 2,771 ms, plus 339 ms init |
+| Alarm | `fbs-public-api-errors` `OK`; no `dashboard_build_failed` lines |
+
+To undo only this change, set `CodeKey` back to the `5f19a57c…` ZIP with a reviewed change set.
+
 ### Rollback
 
 The stack is independent, so rollback is one call:
