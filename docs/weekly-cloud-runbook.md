@@ -1665,9 +1665,10 @@ the same two drift codes (`7cf85881…`, `8b29c9e0…`) and `exclusion_rate`
 | Alarms | All six, planner errors included: actions enabled, ALARM and OK to `fbs-pipeline-alerts`, state OK |
 | Suppression, dry run on the live value | For a December 24 report, covers both drift codes and not `exclusion_rate`; expires at 2027-01-26T05:00Z |
 
-**Not yet proven.** No scheduled run has used the new code. The first are the
-Tuesday, December 22 12:37 results run and the Thursday, December 24 13:07
-weekly run; check them against **Verification** in the [Deploy plan](#deploy-plan).
+**Not yet proven.** No scheduled run has used the new worker, planner or
+monitoring code. The first is the Thursday, December 24 13:07 weekly run; check it
+against **Verification** in the [Deploy plan](#deploy-plan). The Tuesday, December
+22 12:37 results run is the first at the new time; its code did not change.
 
 ## Operator access
 
