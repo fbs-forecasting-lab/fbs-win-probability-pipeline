@@ -11,6 +11,7 @@ from src.pipeline.monitor_contract import POLICY
 from src.pipeline.run_contract import ContractError
 
 FEATURES = ('prior_win_pct_diff', 'prior_avg_margin_diff', 'home_field')
+PLAYED_REASONS = {'completed', 'prediction_target_completed'}
 
 
 def instant(value): return datetime.fromisoformat(value.replace('Z', '+00:00'))
@@ -39,6 +40,17 @@ def probability_errors(rows):
     return count
 
 
+def already_played(row, forecast_cutoff):
+    """True when stored evidence shows a rejected game was over or under way at the forecast cutoff.
+
+    Uses only the row's stored reasons and scheduled kickoff (its cutoff field), never the clock. A kickoff that
+    is missing or still to be decided proves nothing, so that game stays an exclusion.
+    """
+    if PLAYED_REASONS.intersection(row['reasons']): return True
+    if 'kickoff_tbd' in row['reasons'] or not row.get('cutoff') or not forecast_cutoff: return False
+    return instant(row['cutoff']) <= instant(forecast_cutoff)
+
+
 def quality(quality_report, eligibility, rows, predictions, source_observed, as_of):
     c = quality_report['counts']
     if any(type(c.get(k)) is not int or c[k] < 0 for k in ('input','retained','excluded','quarantined')) or c['input'] != c['retained']+c['excluded']+c['quarantined']:
@@ -51,8 +63,11 @@ def quality(quality_report, eligibility, rows, predictions, source_observed, as_
     invalid_probabilities = probability_errors(predictions)
     age = (instant(as_of)-instant(source_observed)).total_seconds()
     if age < 0: raise ContractError('Selected source observation follows monitoring as_of.')
+    # Games already played could never be forecast, so they are reported on their own and left out of exclusion_rate.
+    played = sum(already_played(row, eligibility.get('forecast_cutoff')) for row in eligibility['rejected'])
+    open_games = c['input']-played
     rates = {'quarantine_rate': c['quarantined']/c['input'] if c['input'] else None,
-             'exclusion_rate': (c['excluded']+len(eligibility['rejected']))/c['input'] if c['input'] else None,
+             'exclusion_rate': (c['excluded']+len(eligibility['rejected'])-played)/open_games if open_games else None,
              'missing_history_rate': missing/c['retained'] if c['retained'] else None}
     issues = []
     for name, number in rates.items():
@@ -62,7 +77,7 @@ def quality(quality_report, eligibility, rows, predictions, source_observed, as_
     if not rows: issues.append({'code':'zero_eligible_rows','severity':'info','count':0})
     if invalid_features: issues.append({'code':'invalid_features','severity':'critical','count':invalid_features})
     if invalid_probabilities: issues.append({'code':'invalid_probabilities','severity':'critical','count':invalid_probabilities})
-    return {'state':'measured','counts':c,'eligible':len(rows),'feature_rejected':len(eligibility['rejected']),
+    return {'state':'measured','counts':c,'eligible':len(rows),'feature_rejected':len(eligibility['rejected']),'already_played':played,
             'reasons':dict(reasons),'rates':rates,'source_age_seconds':age,'invalid_features':invalid_features,
             'invalid_probabilities':invalid_probabilities,'issues':issues}
 

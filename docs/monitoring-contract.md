@@ -60,13 +60,20 @@ thresholds or statistical tests:
 | Indicator | Investigation threshold / minimum |
 | --- | --- |
 | Quarantined / raw | Greater than 10% |
-| (Normalization exclusions + feature rejections) / raw | Greater than 20% |
+| (Normalization exclusions + feature rejections - already played) / (raw - already played) | Greater than 20% |
 | Missing-history rejections / retained | Greater than 5% |
 | Observation age at explicit `as_of` | Greater than 86,400 seconds, or existing stale-schedule rejection |
 | Numeric feature population stability index (PSI) | Greater than 0.20; training decile boundaries, unique cuts and 0.5 pseudocount smoothing |
 | Constant training numeric feature | More than 10% of scoring values outside the reference, absolute tolerance 1e-12 |
 | Binary `home_field` | Absolute scoring-minus-training rate difference greater than 0.15 |
 | Distribution minimum | At least 30 valid rows in **both** reference and scoring sets |
+
+A rejected game counts as already played when its stored reasons say it was completed, or
+when its stored kickoff is at or before the forecast cutoff. The clock is never used. The
+report shows the number as `quality.already_played`. If no other game remains, the rate is
+null and raises no issue. A kickoff that is missing or still to be decided, and every
+normalization exclusion, still counts. The definition changed on `feature/hardening`
+(not deployed yet); earlier reports counted already-played games as exclusions.
 
 PSI summarizes how two binned distributions differ; numeric means, bin cutpoints,
 sample counts and binary counts are retained. Empty/small samples have descriptive

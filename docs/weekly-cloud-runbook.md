@@ -2007,3 +2007,34 @@ The 30-second read timeout limits silence, not the whole download, and the conne
 applies to each address tried. A response that trickles in could therefore take longer than
 100 seconds. The 180-second Lambda timeout still ends it: only the claim is left, the token is
 not fetched again, and the caller reports a failure.
+
+### Exclusion rate
+
+`exclusion_rate` no longer counts games that could never have been forecast. A rejected game is
+**already played** when its stored reasons include `completed` or `prediction_target_completed`,
+or when its stored kickoff is at or before the run's forecast cutoff. The clock is never used.
+
+```text
+exclusion_rate = (normalization exclusions + rejected games - already played) / (input - already played)
+```
+
+- The limit stays at 0.20. On December 24 the old formula gave 19 of 44; the new one gives 1 of 26.
+- The report shows the count as `quality.already_played`, next to the unchanged `counts`,
+  `feature_rejected` and `reasons`. The accounting checks and other rates are unchanged.
+- If every game was already played, the rate is `null` and raises no issue.
+- A game rejected for any other reason still counts. So does a game whose kickoff is missing or
+  still to be decided, and one that was moved to a later kickoff after an earlier schedule.
+- A game that was already played **and** had another reason, such as missing history, is left out.
+
+What depends on this definition:
+
+- **Reviewed warnings.** Suppression covers only `distribution_change_*` codes, so it is not affected.
+- **Stored reports.** They are write-once and are not recomputed. Rates in reports written before the
+  deployment use the old formula. `already_played` is present only in reports that use the new one.
+- **Implementation hash.** `monitoring_metrics.py` is part of `monitor_contract.implementation_hash()`,
+  so new receipts carry a new hash. Rerunning an old monitoring token would stop at the hash check
+  instead of replacing its report.
+- **Stakeholder function.** It accepts only reports written with its own packaged monitoring hash, so
+  it refuses new reports until it is repackaged. The weekly schedule does not call it.
+- **Policy version.** It stays `monitor-policy-v1`: the limits are the same, and the implementation
+  hash and `already_played` identify which formula a report used.
