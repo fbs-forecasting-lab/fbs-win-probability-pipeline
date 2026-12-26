@@ -16,6 +16,8 @@ SOURCE_FILES = (
     "src/ingestion/cfbd.py", "src/ingestion/storage.py", "src/ingestion/s3_storage.py",
     "src/features/games.py", "src/pipeline/run_contract.py", "src/pipeline/cloud_ingestion.py",
 )
+# The ingestion ZIP only. package_cloud_preparation.py reuses SOURCE_FILES, so the entry module stays out of it.
+CAPTURE_FILES = (*SOURCE_FILES, "src/pipeline/retrying_ingestion.py")
 
 
 def validate_template():
@@ -26,14 +28,15 @@ def validate_template():
         "AWS::Lambda::Function", "AWS::IAM::Role", "AWS::Logs::LogGroup", "AWS::Lambda::EventInvokeConfig"}
     fn = resources["Ingestion"]["Properties"]
     assert fn["Runtime"] == "python3.14" and fn["Timeout"] == 180
+    assert fn["Handler"] == "src.pipeline.retrying_ingestion.handler"
     assert fn["ReservedConcurrentExecutions"] == 1 and fn["Architectures"] == ["x86_64"]
     assert resources["AsyncPolicy"]["Properties"]["MaximumRetryAttempts"] == 0
-    for entry in SOURCE_FILES:
+    for entry in CAPTURE_FILES:
         ast.parse((ROOT / entry).read_text())
     return template
 
 
-def build(output, *, source_files=SOURCE_FILES, template_validator=validate_template,
+def build(output, *, source_files=CAPTURE_FILES, template_validator=validate_template,
           archive_name="cloud-ingestion.zip"):
     if sys.version_info[:2] != (3, 14):
         raise ValueError("Use the project's Python 3.14 environment.")

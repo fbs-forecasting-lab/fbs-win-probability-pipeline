@@ -97,6 +97,11 @@ Different-request token reuse fails at the claim stage.
 | Hash mismatch, conflicting objects, corrupt receipt | Stop and investigate; do not overwrite, delete, or silently choose a new source |
 | Same token with different request | Reject; use a deliberately new token only for a separate observation |
 
+This section describes `cloud_ingestion.handler`, the deployed entry point. The
+template now names `retrying_ingestion.handler`, which allows a second attempt before
+any response is saved; it is **not deployed yet**. See "Hardening" in the
+[weekly runbook](weekly-cloud-runbook.md).
+
 The original owner makes at most **one HTTP attempt**. A timeout, 429, 5xx or
 authentication failure is not automatically retried; do not assume no quota was
 consumed. Existing local CLI retry behavior remains unchanged. S3 SDK clients

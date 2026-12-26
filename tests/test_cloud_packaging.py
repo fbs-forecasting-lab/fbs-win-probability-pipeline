@@ -21,7 +21,7 @@ class CloudPackagingTests(unittest.TestCase):
         self.assertNotIn('Events',resources['Ingestion']['Properties'])
         env=resources['Ingestion']['Properties']['Environment']['Variables']
         self.assertEqual(set(env),{'FBS_S3_BUCKET','FBS_S3_PREFIX','CFBD_SECRET_ARN'})
-        self.assertEqual(resources['Ingestion']['Properties']['Handler'],'src.pipeline.cloud_ingestion.handler')
+        self.assertEqual(resources['Ingestion']['Properties']['Handler'],'src.pipeline.retrying_ingestion.handler')
 
     def test_permissions_scoped_no_delete_invoke_or_policy_mutation(self):
         t=package.validate_template()
@@ -39,6 +39,8 @@ class CloudPackagingTests(unittest.TestCase):
 
     def test_package_allowlist_and_project_pins_unchanged(self):
         self.assertEqual(len(package.SOURCE_FILES),10)
+        self.assertEqual(package.CAPTURE_FILES,(*package.SOURCE_FILES,'src/pipeline/retrying_ingestion.py'))
+        self.assertEqual(package.build.__kwdefaults__['source_files'],package.CAPTURE_FILES)
         self.assertTrue(all(p.endswith('.py') and p.startswith('src/') for p in package.SOURCE_FILES))
         self.assertFalse(any('/models/' in p or '/dataset.py' in p or 'notebook' in p for p in package.SOURCE_FILES))
         cloud=dict(line.split('==') for line in (ROOT/'infra/cloud-ingestion-requirements.txt').read_text().splitlines())

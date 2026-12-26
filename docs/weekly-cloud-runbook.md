@@ -1963,3 +1963,47 @@ Wait for `DELETE_COMPLETE`. This removes the API, function, role, permission, me
 alarm. The log group is retained by design; delete it only with approval. The uploaded ZIP stays as
 an immutable artifact. The website then shows its "unavailable" state. Nothing else needs undoing,
 because no other stack, schedule or object was changed.
+
+## Hardening
+
+**NOT DEPLOYED.** These changes are on `feature/hardening`, built and tested offline.
+The live functions still run the earlier code until the deployment plan below is approved.
+
+### CFBD retry and failure reason
+
+`src/pipeline/retrying_ingestion.py` becomes the ingestion Lambda's entry point. It wraps
+the unchanged `cloud_ingestion.capture_run` and passes its own fetch:
+
+- `fetch_games` may make **two** HTTP attempts instead of one. It retries only timeouts,
+  connection errors, HTTP 429 and HTTP 5xx, before any response is saved.
+- If fewer than 140 seconds of Lambda time are left when the fetch starts, it makes one attempt.
+- The claim rule is unchanged. A token that already has a claim is never fetched again by a
+  later invocation, whether the first one failed, finished or was cut off.
+
+Each fetch logs one line in the ingestion log group:
+
+```text
+cfbd_fetch outcome=succeeded elapsed_seconds=31.4 max_attempts=2
+cfbd_fetch outcome=failed elapsed_seconds=61.0 max_attempts=2 reason=timeout
+```
+
+`reason` is `timeout`, `connection`, `http_<status>` or `other`. The line never contains the
+key, headers, URL parameters or response body. `failure.json` is unchanged and still records
+only the stage, so read the log line for the reason. Two cases are less specific than they look:
+
+- When CFBD asks for a wait longer than 30 seconds, `fetch_games` stops without keeping the
+  HTTP status, so the reason is `other`.
+- A response that stalls halfway through its body is usually reported as `connection`.
+
+| Limit | Seconds | Why it holds |
+| --- | --- | --- |
+| Slowest fetch | 100 | Two attempts of 5 s connect plus 30 s read, and one wait of at most 30 s |
+| Ingestion Lambda timeout | 180 | The second attempt is allowed only with 140 s left: 100 s to fetch, 40 s to publish |
+| Claim deadline | 210 | The Lambda has stopped before its claim can be reported as interrupted |
+| Results job read timeout | 200 | Longer than the Lambda can run; three captures take at most 540 s of its 900 s |
+| Weekly worker read timeout | 250 | Longer than the Lambda can run; the worker itself has 300 s |
+
+The 30-second read timeout limits silence, not the whole download, and the connect timeout
+applies to each address tried. A response that trickles in could therefore take longer than
+100 seconds. The 180-second Lambda timeout still ends it: only the claim is left, the token is
+not fetched again, and the caller reports a failure.

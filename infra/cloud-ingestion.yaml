@@ -233,7 +233,7 @@
         "Architectures": [
           "x86_64"
         ],
-        "Handler": "src.pipeline.cloud_ingestion.handler",
+        "Handler": "src.pipeline.retrying_ingestion.handler",
         "Role": {
           "Fn::GetAtt": [
             "ExecutionRole",
