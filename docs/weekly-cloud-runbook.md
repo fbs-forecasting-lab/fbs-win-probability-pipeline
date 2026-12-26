@@ -2038,3 +2038,29 @@ What depends on this definition:
   it refuses new reports until it is repackaged. The weekly schedule does not call it.
 - **Policy version.** It stays `monitor-policy-v1`: the limits are the same, and the implementation
   hash and `already_played` identify which formula a report used.
+
+### No games left to forecast
+
+`tests/test_no_games_left.py` runs two end-of-season cases through the real code of every stage,
+with synthetic data. Nothing fails, and no protected file needs a change.
+
+| Stage | Every postseason game already played | CFBD returns an empty list |
+| --- | --- | --- |
+| Ingestion | Completes and stores the finished games | Completes and stores `[]` with a record count of 0 |
+| Preparation | Completes; 0 eligible, each game rejected as `prediction_target_completed` | Completes; 0 eligible, 0 rejected |
+| Scoring | Completes; `predictions.csv` has a header and no rows, and the model is not called | Same |
+| Summary | `withheld` with 0 predictions, which the workflow counts as success | Same |
+| Monitoring | Completes; one `zero_eligible_rows` info alert, not emailed | Same |
+| Results job | Completes; earlier stored forecasts are scored as usual | Completes, but see below |
+| Public dashboard | Builds; scored games stay scored | Builds, but see below |
+
+With the old exclusion rate, the first case would have emailed an `exclusion_rate` warning (2 of 2
+games). With the new one it sends no email.
+
+**Known gap: an empty final-score response hides scores.** The results job makes its own daily
+postseason capture. If CFBD answers with an empty list, the job accepts it as a completed capture and
+publishes a new results object. Every postseason forecast in it becomes `no_final_record`, and the
+dashboard then shows "No final score was found" for games it had already scored. No alert is raised.
+The next good capture corrects it, because the earlier objects are never changed. The code is in
+`cloud_results.py`, which is not a protected file; it was left as it is because the fix is a decision
+about behavior.
