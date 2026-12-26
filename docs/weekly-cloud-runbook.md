@@ -2081,3 +2081,9 @@ dependency folder.
 - Three older local folders contain a `.DS_Store` file and are now refused:
   `alerts-results-deploy/monitoring-package`, `pm04-runtime-20261120` and
   `postseason-first-run/weekly-pkg`.
+
+### Protected files
+
+[Protected files](protected-files.md) lists the 20 files whose bytes are part of a stored identity,
+with the reason and SHA-256 for each. `tests/test_protected_files.py` fails if one changes, or if the
+code starts hashing a file the list does not name.
