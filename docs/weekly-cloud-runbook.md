@@ -2064,3 +2064,20 @@ dashboard then shows "No final score was found" for games it had already scored.
 The next good capture corrects it, because the earlier objects are never changed. The code is in
 `cloud_results.py`, which is not a protected file; it was left as it is because the fix is a decision
 about behavior.
+
+### Packagers refuse stray files
+
+Every packager that builds from a dependency folder now stops when it finds a file that no installed
+package's `RECORD` lists, and names the file. The check is `bin/dependency_records.py`, called by the
+two build functions that all of these packagers share (ingestion and preparation; modeling, weekly,
+monitoring and stakeholder). The planner, public API and model registry packagers do not use a
+dependency folder.
+
+- Files a packager already leaves out (bytecode, bundled tests, `bin/`) do not cause a failure.
+- No ZIP is written when the check fails. Remove the named file or use a clean folder, then select a
+  new output directory.
+- A clean folder gives the same ZIP contents as before. This was checked against the earlier
+  packager with the real December 21 dependency folder: the same 4,729 entries, sizes and checksums.
+- Three older local folders contain a `.DS_Store` file and are now refused:
+  `alerts-results-deploy/monitoring-package`, `pm04-runtime-20261120` and
+  `postseason-first-run/weekly-pkg`.

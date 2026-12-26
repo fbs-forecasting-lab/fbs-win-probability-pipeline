@@ -3,6 +3,7 @@
 import argparse
 import ast
 import importlib.metadata
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,9 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("dependency_records", ROOT / "bin/dependency_records.py")
+dependency_records = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dependency_records)
 SOURCE_FILES = (
     "src/__init__.py", "src/ingestion/__init__.py", "src/features/__init__.py", "src/pipeline/__init__.py",
     "src/ingestion/cfbd.py", "src/ingestion/storage.py", "src/ingestion/s3_storage.py",
@@ -18,6 +22,11 @@ SOURCE_FILES = (
 )
 # The ingestion ZIP only. package_cloud_preparation.py reuses SOURCE_FILES, so the entry module stays out of it.
 CAPTURE_FILES = (*SOURCE_FILES, "src/pipeline/retrying_ingestion.py")
+
+
+def include_dependency(name):
+    """Exclude only bytecode and pip-created command entry points."""
+    return '__pycache__' not in name and not name.endswith('.pyc') and not name.startswith('bin/')
 
 
 def validate_template():
@@ -56,6 +65,7 @@ def build(output, *, source_files=CAPTURE_FILES, template_validator=validate_tem
     expected = dict(line.split('==') for line in (ROOT / "infra/cloud-ingestion-requirements.txt").read_text().splitlines())
     if versions != expected:
         raise ValueError("Installed package closure does not match the pinned lightweight requirements.")
+    dependency_records.refuse_unrecorded_files(target, include_dependency)
     zip_path = out / archive_name
     with zipfile.ZipFile(zip_path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in source_files:
@@ -63,7 +73,7 @@ def build(output, *, source_files=CAPTURE_FILES, template_validator=validate_tem
         for path in sorted(target.rglob('*')):
             if path.is_file():
                 name = path.relative_to(target).as_posix()
-                if '__pycache__' not in name and not name.endswith('.pyc') and not name.startswith('bin/'):
+                if include_dependency(name):
                     archive.write(path, name)
     with zipfile.ZipFile(zip_path) as archive:
         names = archive.namelist()

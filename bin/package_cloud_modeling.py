@@ -3,6 +3,7 @@
 import argparse
 import ast
 import importlib.metadata
+import importlib.util
 import json
 from pathlib import Path
 import struct
@@ -11,6 +12,9 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('dependency_records', ROOT/'bin/dependency_records.py')
+dependency_records = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dependency_records)
 SOURCE_FILES = ('src/__init__.py','src/models/__init__.py','src/features/__init__.py',
  'src/ingestion/__init__.py','src/pipeline/__init__.py','src/evaluation/__init__.py',
  'src/models/baseline.py','src/models/predict.py','src/evaluation/metrics.py',
@@ -61,6 +65,7 @@ def build(output, dependencies=None):
     if versions != expected: raise ValueError('Dependency closure differs from exact pins.')
     files = sorted(p for p in target.rglob('*') if p.is_file())
     if any(p.is_symlink() for p in files): raise ValueError('Dependency links are not supported.')
+    dependency_records.refuse_unrecorded_files(target, include_dependency)
     selected = [p for p in files if include_dependency(p.relative_to(target).as_posix())]
     native = []
     for path in selected:
