@@ -2087,3 +2087,101 @@ dependency folder.
 [Protected files](protected-files.md) lists the 20 files whose bytes are part of a stored identity,
 with the reason and SHA-256 for each. `tests/test_protected_files.py` fails if one changes, or if the
 code starts hashing a file the list does not name.
+
+### Hardening deploy plan (NOT DEPLOYED)
+
+**Status: NOT DEPLOYED.** Nothing in this plan has run. Each change set needs Hampton's review
+before it executes. Run everything as `hampton-admin`.
+
+**Quiet times.** Do no AWS work from **12:30 to 12:52 PM ET on any day** (results job) or from
+**1:00 to 1:15 PM ET on Mondays and Thursdays** (weekly run). Start a step only if it can finish
+before the next quiet time.
+
+**Stacks that change.** Only two:
+
+| Order | Stack | Why |
+| --- | --- | --- |
+| 1 | `fbs-cloud-ingestion` | New entry point with one retry and the reason log line |
+| 2 | `fbs-cloud-monitoring` | New exclusion rate, and `AllowAlertSimulation` off |
+
+The two steps do not depend on each other. Ingestion goes first because it protects the next capture.
+Nothing else needs an update: the worker, planner, preparation, public API, registry and alert stacks
+package none of the changed files. `fbs-results` uses its own `859da157…` ZIP, which does not
+calculate the exclusion rate, so it stays. The tests, documents and packager check are not deployed.
+The stakeholder stack does package the monitoring files, but no schedule calls it. It accepts only
+reports whose monitoring hash matches its own package, and that hash already changed with the December
+21 monitoring deployment. Repackage it before its next use, not as part of this plan.
+
+**0. Preflight (read-only).**
+
+- The caller is `user/hampton-admin`, and no `fbs-weekly-pipeline` execution is running.
+- The full test suite passes, and `git diff main` shows no change to any file in
+  [Protected files](protected-files.md).
+- Both stacks are in a complete state. Save their parameters, templates and both functions'
+  `CodeSha256`, handler and environment as before-images.
+- Confirm the live code is still `1c7a7f3e…` (ingestion) and `82e69082…` (monitoring and review). If
+  not, stop: the comparisons below were made against those ZIPs.
+
+**1. Ingestion (`fbs-cloud-ingestion`).**
+
+1. Build with `bin/package_cloud_ingestion.py --output-dir <new ignored dir>`.
+2. Compare the ZIP's file list and checksums with the deployed `1c7a7f3e…` ZIP. The only difference
+   must be the added `src/pipeline/retrying_ingestion.py`.
+3. Upload once to `<prefix>/cloud-ingestion-code/hardening/<sha256>.zip` with `--if-none-match '*'`
+   and a SHA-256 checksum, then read it back and compare.
+4. Create a change set with the branch template and the new `CodeKey`. Keep every other parameter at
+   its previous value.
+
+Expected change set: one `Modify` of `Ingestion` (`Code` and `Handler`), no replacement. No role,
+log group, timeout, concurrency or `AsyncPolicy` change. Anything else means stop.
+
+Checks after it completes:
+
+- `CodeSha256` equals the ZIP, the handler is `src.pipeline.retrying_ingestion.handler`, the timeout
+  is 180, the reserved concurrency is 1, and the function is Active.
+- Replay one **already completed** capture token with its exact original request. First confirm that
+  its `complete.json` exists, because an unused token would call CFBD. The receipt must equal the
+  stored one, and the log must have no `cfbd_fetch` line. This shows that the new handler loads and
+  that a claimed token is not fetched again.
+- After the next scheduled capture, the log has one `cfbd_fetch outcome=...` line per new capture.
+
+**2. Monitoring (`fbs-cloud-monitoring`).**
+
+1. Build with `bin/package_cloud_monitoring.py --output-dir <new ignored dir> --dependencies-dir data/processed/registry-deploy-20261221/07-deps-filtered/dependencies`.
+   If the packager names a stray file, stop and use a clean folder.
+2. Compare with the deployed `82e69082…` ZIP. The only difference must be
+   `src/pipeline/monitoring_metrics.py`.
+3. Upload once to `<prefix>/cloud-artifacts/cloud-monitoring/<sha256>.zip`, as above, and read it back.
+4. Create a change set with the new `CodeKey` and `AllowAlertSimulation=false`. Keep every other
+   parameter at its previous value, `ReviewedWarnings` included: its template default `[]` would turn
+   off the reviewed-warning suppression.
+
+`AllowAlertSimulation` was recorded as `true` on December 21, left on from the first smoke test. The
+template default is `false`, but an update that keeps previous values also keeps `true`, so it must be
+set explicitly.
+
+Expected change set: `Modify` of `Monitor` (`Code` and `Environment`) and `Modify` of `Review`
+(`Code`), no replacements. The template itself is unchanged. Anything else means stop.
+
+Checks after it completes:
+
+- Both functions' `CodeSha256` equal the ZIP, and both runtimes are still Manual on v118.
+- `ALLOW_ALERT_SIMULATION` is `false`, and `REVIEWED_WARNINGS` is the same as in the before-image.
+  Read the settings only. Do not test with a simulated alert, because a refused call is a Lambda error
+  and sends the alarm email.
+- Do **not** replay an older weekly execution through monitoring. Its report was claimed with the
+  earlier code, so the new code would refuse it and email a critical `monitoring_processing_failure`.
+- After the next Monday or Thursday 1:07 PM ET run, the report has `quality.already_played`,
+  `exclusion_rate` matches the new formula, and the two reviewed drift warnings are still
+  `suppressed`.
+- The next daily results run completes as usual.
+
+**Rollback.** Outside the quiet times, with a reviewed change set each time:
+
+- **Ingestion.** Change `CodeKey` back to the `1c7a7f3e…` ZIP **and** use the template from `main` at
+  `1bbe6ff`, which has the handler `src.pipeline.cloud_ingestion.handler`. Do both in one change set:
+  the older ZIP does not contain the new entry module. Stored captures and claims are the same in both
+  versions, so no data needs to change.
+- **Monitoring.** Change `CodeKey` back to the `82e69082…` ZIP. Leave `AllowAlertSimulation` at
+  `false`. Reports already written by the new code stay as they are, and must not be replayed.
+- The uploaded ZIPs stay in the bucket. Nothing is deleted.
