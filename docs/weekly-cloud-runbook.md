@@ -914,7 +914,7 @@ There are two kinds of email.
 | `quarantine_rate`, `exclusion_rate`, `missing_history_rate`, `stale_observation` | warning | A data-quality rate passed its policy limit |
 | `distribution_change_<feature>` | warning | A feature distribution moved away from training (not proof that the model is wrong) |
 | `results_performance_change_<window>` | warning | Results are worse than the holdout by more than the policy limit |
-| `results_capture_failed` | warning | A final-score capture failed; the next day retries with a new token |
+| `results_capture_failed` | warning | A final-score capture failed or, once the [hardening plan](#hardening-deploy-plan-not-deployed) is deployed, returned no games; the next day uses a new token |
 | `results_processing_failure` | critical | The results job stopped at the named stage |
 
 ### How a person reviews an alert
@@ -2051,19 +2051,31 @@ with synthetic data. Nothing fails, and no protected file needs a change.
 | Scoring | Completes; `predictions.csv` has a header and no rows, and the model is not called | Same |
 | Summary | `withheld` with 0 predictions, which the workflow counts as success | Same |
 | Monitoring | Completes; one `zero_eligible_rows` info alert, not emailed | Same |
-| Results job | Completes; earlier stored forecasts are scored as usual | Completes, but see below |
-| Public dashboard | Builds; scored games stay scored | Builds, but see below |
+| Results job | Completes; earlier stored forecasts are scored as usual | Completes; the postseason capture counts as failed, and one `results_capture_failed` warning is emailed |
+| Public dashboard | Builds; scored games stay scored | Builds; the last good scores stay |
 
 With the old exclusion rate, the first case would have emailed an `exclusion_rate` warning (2 of 2
 games). With the new one it sends no email.
 
-**Known gap: an empty final-score response hides scores.** The results job makes its own daily
-postseason capture. If CFBD answers with an empty list, the job accepts it as a completed capture and
-publishes a new results object. Every postseason forecast in it becomes `no_final_record`, and the
-dashboard then shows "No final score was found" for games it had already scored. No alert is raised.
-The next good capture corrects it, because the earlier objects are never changed. The code is in
-`cloud_results.py`, which is not a protected file; it was left as it is because the fix is a decision
-about behavior.
+### An empty final-score response counts as failed
+
+Every results window has scheduled games, so a CFBD answer with no games at all is not usable. The
+results job now treats such a capture as failed, for Week 14, Week 15 and the postseason:
+
+- The window is `failed` in the results object, its unscored games are `outcome_capture_pending`, and
+  one `results_capture_failed` warning is emailed. If CFBD stays empty, each day sends its own.
+- The dashboard keeps that window's last good scores and their `scores_as_of`. Its existing fallback
+  does this, so its code did not change. The whole window comes from the earlier results object, so
+  a postseason forecast stored after that object appears only after the next good capture. If no
+  earlier results object has a completed capture, the window shows `outcome_capture_pending`.
+- The token is never fetched again. The next daily run uses its own token and makes the next capture.
+- For Weeks 14 and 15, an empty capture is never reused. Later days reuse the first capture that has
+  games.
+- An answer that has games but no finished ones is still a completed capture.
+
+The email says to check the capture receipt. For an empty answer, that receipt
+(`cloud-ingestion/runs/<token SHA-256>/complete.json`) exists with `state` `completed` and
+`record_count` 0. For a failed fetch, there is a `failure.json` instead.
 
 ### Packagers refuse stray files
 
@@ -2097,17 +2109,18 @@ before it executes. Run everything as `hampton-admin`.
 **1:00 to 1:15 PM ET on Mondays and Thursdays** (weekly run). Start a step only if it can finish
 before the next quiet time.
 
-**Stacks that change.** Only two:
+**Stacks that change.** Only three:
 
 | Order | Stack | Why |
 | --- | --- | --- |
 | 1 | `fbs-cloud-ingestion` | New entry point with one retry and the reason log line |
 | 2 | `fbs-cloud-monitoring` | New exclusion rate, and `AllowAlertSimulation` off |
+| 3 | `fbs-results` | An empty final-score capture counts as failed |
 
-The two steps do not depend on each other. Ingestion goes first because it protects the next capture.
+No step needs another step's behavior. Ingestion goes first because it protects the next capture.
+Steps 2 and 3 use the **same ZIP**, which is built, uploaded and read back once, in step 2.
 Nothing else needs an update: the worker, planner, preparation, public API, registry and alert stacks
-package none of the changed files. `fbs-results` uses its own `859da157…` ZIP, which does not
-calculate the exclusion rate, so it stays. The tests, documents and packager check are not deployed.
+package none of the changed files. The tests, documents and packager check are not deployed.
 The stakeholder stack does package the monitoring files, but no schedule calls it. It accepts only
 reports whose monitoring hash matches its own package, and that hash already changed with the December
 21 monitoring deployment. Repackage it before its next use, not as part of this plan.
@@ -2117,10 +2130,12 @@ reports whose monitoring hash matches its own package, and that hash already cha
 - The caller is `user/hampton-admin`, and no `fbs-weekly-pipeline` execution is running.
 - The full test suite passes, and `git diff main` shows no change to any file in
   [Protected files](protected-files.md).
-- Both stacks are in a complete state. Save their parameters, templates and both functions'
-  `CodeSha256`, handler and environment as before-images.
-- Confirm the live code is still `1c7a7f3e…` (ingestion) and `82e69082…` (monitoring and review). If
-  not, stop: the comparisons below were made against those ZIPs.
+- All three stacks are in a complete state. Save their parameters and templates, and the `CodeSha256`,
+  handler, runtime setting and environment of all four functions, as before-images.
+- Confirm the live code is still `1c7a7f3e…` (ingestion), `82e69082…` (monitoring and review) and
+  `859da157…` (results). If not, stop: the comparisons below were made against those ZIPs.
+- Confirm that the stored Week 14 and Week 15 capture receipts named by the newest results object have
+  a `record_count` above 0. If one is 0, the new code will make a new capture for that week.
 
 **1. Ingestion (`fbs-cloud-ingestion`).**
 
@@ -2149,8 +2164,8 @@ Checks after it completes:
 
 1. Build with `bin/package_cloud_monitoring.py --output-dir <new ignored dir> --dependencies-dir data/processed/registry-deploy-20261221/07-deps-filtered/dependencies`.
    If the packager names a stray file, stop and use a clean folder.
-2. Compare with the deployed `82e69082…` ZIP. The only difference must be
-   `src/pipeline/monitoring_metrics.py`.
+2. Compare with the deployed `82e69082…` ZIP. Only `src/pipeline/monitoring_metrics.py` and
+   `src/pipeline/cloud_results.py` may differ. The monitoring and review functions do not use the second.
 3. Upload once to `<prefix>/cloud-artifacts/cloud-monitoring/<sha256>.zip`, as above, and read it back.
 4. Create a change set with the new `CodeKey` and `AllowAlertSimulation=false`. Keep every other
    parameter at its previous value, `ReviewedWarnings` included: its template default `[]` would turn
@@ -2174,7 +2189,45 @@ Checks after it completes:
 - After the next Monday or Thursday 1:07 PM ET run, the report has `quality.already_played`,
   `exclusion_rate` matches the new formula, and the two reviewed drift warnings are still
   `suppressed`.
-- The next daily results run completes as usual.
+
+**3. Results (`fbs-results`).** Do this after that day's 12:37 PM ET results run has completed.
+
+1. Use the ZIP uploaded in step 2. Do not build or upload another one.
+2. Compare it with the live `859da157…` ZIP. Exactly these five files may differ, with none added or
+   removed and every dependency identical:
+
+   | File | Why it differs | Used by the results job |
+   | --- | --- | --- |
+   | `src/pipeline/cloud_results.py` | This fix | Yes |
+   | `src/pipeline/monitoring_metrics.py` | New exclusion rate | Only `instant` and `probability_errors`, both unchanged |
+   | `src/pipeline/cloud_monitoring.py` | Reviewed warnings (December 21) | Only `csv_rows`, unchanged |
+   | `src/pipeline/monitor_contract.py` | Review reason added December 21 | Only `POLICY`, unchanged |
+   | `src/pipeline/cloud_review.py` | Review reason added December 21 | No |
+
+3. Create a change set with the new `CodeKey` only. Keep every other parameter at its previous value,
+   `ResultsScheduleState` included: its template default is `DISABLED`, which would stop the daily run.
+
+Expected change set: one `Modify` of `Results` (`Code`), no replacement. No role, schedule, alarm,
+environment or timeout change, and the template itself is unchanged. Anything else means stop.
+
+Scoring does not change. Offline, the live ZIP's code and the new code scored the same synthetic
+games in four cases over two days each: a normal day, a failed capture, games with none finished, and
+a 60-game week that raises the performance warning. Every score, metric, reason and alert was
+identical. The only fields that differed were two hashes of the synthetic captures' own metadata,
+which also differ between two runs of the live code. `results.py`, which does the scoring, is the
+same file in both.
+
+Checks after it completes:
+
+- `CodeSha256` equals the ZIP, the handler is `src.pipeline.cloud_results.handler`, the runtime is
+  still Manual on v118, and the environment is the same as in the before-image.
+- `fbs-results-daily` is still ENABLED with `cron(37 12 * * ? *)` America/New_York.
+- Do **not** start a manual run to test it. A new label takes new tokens and calls CFBD.
+- After the next 12:37 PM ET run: it completes, Weeks 14 and 15 name the same capture tokens and have
+  the same metrics as the day before, the postseason is `completed`, and no `results_capture_failed`
+  email arrives. The dashboard still shows every score.
+- The empty case cannot be tested live, because it needs CFBD to return nothing. The offline tests
+  cover it.
 
 **Rollback.** Outside the quiet times, with a reviewed change set each time:
 
@@ -2184,4 +2237,8 @@ Checks after it completes:
   versions, so no data needs to change.
 - **Monitoring.** Change `CodeKey` back to the `82e69082…` ZIP. Leave `AllowAlertSimulation` at
   `false`. Reports already written by the new code stay as they are, and must not be replayed.
+- **Results.** Change `CodeKey` back to the `859da157…` ZIP and keep every other parameter. Results
+  objects already written stay valid, because the format is the same. The older code accepts an empty
+  capture as completed again. If an empty capture was stored for Week 14 or 15 while the new code was
+  live, stop and review first: the older code would reuse it on later days.
 - The uploaded ZIPs stay in the bucket. Nothing is deleted.
