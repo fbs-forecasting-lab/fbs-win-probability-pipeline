@@ -20,6 +20,7 @@ from src.pipeline.monitor_storage import MonitorStore
 from src.pipeline.run_contract import digest, encode
 from tests import test_cloud_weekly
 from tests.test_alerts_results import ResultsS3, utc
+from tests.test_dataset import game
 from tests.test_ingestion import response
 from tests.test_postseason import bowl
 from tests.test_public_api import EVALUATION, World, matchup, outcome
@@ -82,9 +83,13 @@ class NoGamesLeftTests(unittest.TestCase):
         world.reference = self.model
         week13 = matchup('401000001', 'Away A', 'Home A', '2026-11-25T00:00:00Z', 0.70)
         world.run('w13-only', 'week13', [week13], stored)
+        self.finals = {}  # CFBD's answers for the regular weeks: one finished game each
         for week in (14, 15):
-            game = matchup(f'4010000{week}', 'Away D', 'Home D', f'2026-12-{week - 9:02}T01:00:00Z', 0.40)
-            world.run(f'fbs-sched-2026-w{week}', f'week{week}', [game], '2026-11-30T17:01:00Z')
+            row = matchup(f'4010000{week}', 'Away D', 'Home D', f'2026-12-{week - 9:02}T01:00:00Z', 0.40)
+            world.run(f'fbs-sched-2026-w{week}', f'week{week}', [row], '2026-11-30T17:01:00Z')
+            self.finals[week] = [game(2026, id=int(row['game_id']), week=week, startDate=row['kickoff'], completed=True,
+                                      homeId=int(row['home_id']), homeTeam=row['home'], homePoints=28, awayId=int(row['away_id']),
+                                      awayTeam=row['away'], awayPoints=10, neutralSite=False)]
         for key, (content, stamp) in world.objects.items():
             self.put(key, content, stamp)
         self.week13 = [outcome(week13, 13, 20, 30, '2026-11-30T14:18:17Z')]
@@ -97,8 +102,8 @@ class NoGamesLeftTests(unittest.TestCase):
 
     # -------------------------------------------------------------------------------------- stages
     def ingest(self, event):
-        """The real capture with a synthetic CFBD answer: the current postseason schedule, or no games for a regular week."""
-        rows = self.schedule if event.get('season_type') == 'postseason' else []
+        """The real capture with a synthetic CFBD answer: the current postseason schedule, or a regular week's finals."""
+        rows = self.schedule if event.get('season_type') == 'postseason' else self.finals[event['week']]
         params = {'year': 2026, 'seasonType': event.get('season_type', 'regular'), 'classification': 'fbs', 'week': event['week']}
         self.captured = capture_run(event, CloudS3Store(self.client, BUCKET, PREFIX), lambda: 'synthetic-key',
                                     fetch=lambda *a, **k: GamesResponse(json.dumps(rows).encode(), params,
@@ -168,11 +173,17 @@ class NoGamesLeftTests(unittest.TestCase):
         self.sns.publish.assert_not_called()
         return report['quality']
 
-    def results_document(self, facts):
-        self.assertEqual((facts['state'], facts['alert_count']), ('completed', 0), facts)
+    def results_document(self, facts, alerts=()):
+        """The day's results object, after checking that these alert codes, and no others, were each emailed once."""
+        self.assertEqual((facts['state'], facts['alert_count']), ('completed', len(alerts)), facts)
         document = json.loads(self.client.objects[next(iter(facts['artifact_sha256']))])
-        self.sns.publish.assert_not_called()
+        self.assertEqual([r['code'] for r in document['alert_references']], list(alerts))
+        self.assertEqual([c.kwargs['Subject'] for c in self.sns.publish.call_args_list], [f'[fbs-pipeline] warning: {a}' for a in alerts])
+        self.sns.reset_mock()
         return document
+
+    def postseason_week(self, document):
+        return next(w for w in document['weeks'] if w['window'] == 'postseason')
 
     def postseason_games(self, document):
         return next(w['games'] for w in document['weeks'] if w['window'] == 'postseason')
@@ -191,7 +202,8 @@ class NoGamesLeftTests(unittest.TestCase):
         document = self.results_document(self.score_results())
         self.assertIn((LAST, 0), [(r['run_token'], r['forecasts']) for r in document['forecast_runs']])
         # The earlier run's stored forecasts are still the ones scored; the empty run adds and removes nothing.
-        self.assertEqual({g['game_id']: g['forecast_run_token'] for g in document['games']}, {'202601': EARLIER, '202602': EARLIER})
+        self.assertEqual({g['game_id']: g['forecast_run_token'] for g in document['games'] if g['window'] == 'postseason'},
+                         {'202601': EARLIER, '202602': EARLIER})
         self.assertEqual(document['excluded'], [])
         games = self.postseason_games(self.dashboard())
         self.assertEqual([(g['status'], g['final_score']) for g in games], [('scored', {'away': 17, 'home': 24})] * 2)
@@ -200,25 +212,39 @@ class NoGamesLeftTests(unittest.TestCase):
         self.assertEqual(self.finish_with([])['rejected'], [])
         quality = self.check_monitoring()
         self.assertEqual((quality['counts']['input'], quality['already_played']), (0, 0))
-        document = self.results_document(self.score_results())
-        self.assertEqual(document['windows']['postseason']['outcome_source']['state'], 'completed')
-        self.assertEqual([(u['game_id'], u['reason']) for u in document['unscored'] if u['window'] == 'postseason'],
-                         [('202601', 'no_final_record'), ('202602', 'no_final_record')])
-        self.assertEqual([g['reason_codes'] for g in self.postseason_games(self.dashboard())], [['no_final_record']] * 2)
+        document = self.results_document(self.score_results(), alerts=['results_capture_failed'])
+        self.assertEqual(document['windows']['postseason']['outcome_source'],
+                         {'capture_token': 'fbs-results-2026-p01-20270126', 'state': 'failed'})
+        self.assertEqual([(u['game_id'], u['reason']) for u in document['unscored']],
+                         [('202601', 'outcome_capture_pending'), ('202602', 'outcome_capture_pending')])
+        # No earlier results object exists in this case, so there are no last good scores to show.
+        self.assertEqual([g['reason_codes'] for g in self.postseason_games(self.dashboard())], [['outcome_capture_pending']] * 2)
 
-    def test_an_empty_response_silently_replaces_scores_already_shown(self):
-        """Current behavior, recorded as a finding and not as a goal: see "No games left" in the weekly runbook.
-
-        The results job accepts an empty final-score capture as completed, so the dashboard uses that newest
-        object and shows games that were already scored as having no final score. No alert is raised.
-        """
+    def test_an_empty_final_score_response_keeps_the_scores_already_shown_until_the_next_good_day(self):
         self.schedule = postseason(finished=True)
-        self.results_document(self.score_results(date(2027, 1, 25)))
-        self.assertEqual({g['status'] for g in self.postseason_games(self.dashboard())}, {'scored'})
-        self.finish_with([])
-        self.results_document(self.score_results())
-        self.assertEqual({g['status'] for g in self.postseason_games(self.dashboard())}, {'unscored'})
+        self.results_document(self.score_results(date(2027, 1, 24)))
+        good = self.dashboard()
+        self.assertEqual([g['status'] for g in self.postseason_games(good)], ['scored'] * 2)
+        self.assertEqual(self.postseason_week(good)['scores_as_of'], '2027-01-24T17:37:00Z')
+
+        self.schedule = []
+        facts = self.score_results(date(2027, 1, 25))
+        empty = self.results_document(facts, alerts=['results_capture_failed'])
+        self.assertEqual([(i['code'], i['severity']) for i in empty['alert_references']], [('results_capture_failed', 'warning')])
+        shown = self.dashboard()
+        self.assertEqual(shown['data_as_of'], '2027-01-25T17:38:00Z')  # the new object is the newest one
+        self.assertEqual(self.postseason_week(shown), self.postseason_week(good))
+        self.assertEqual(shown['season_summary'], good['season_summary'])
+        # A repeat of the same day neither fetches nor emails again.
+        with patch.object(self, 'ingest', side_effect=AssertionError('refetched')):
+            self.assertEqual(self.score_results(date(2027, 1, 25)), facts)
         self.sns.publish.assert_not_called()
+
+        self.schedule = postseason(finished=True)
+        recovered = self.results_document(self.score_results(date(2027, 1, 26)))
+        self.assertEqual(recovered['windows']['postseason']['outcome_source']['state'], 'completed')
+        week = self.postseason_week(self.dashboard())
+        self.assertEqual((week['scores_as_of'], [g['status'] for g in week['games']]), ('2027-01-26T17:37:00Z', ['scored'] * 2))
 
     def test_the_real_client_accepts_an_empty_list(self):
         with patch.object(cfbd.requests, 'get', return_value=response([])), self.assertLogs(retrying_ingestion.LOGGER, 'INFO') as logs:

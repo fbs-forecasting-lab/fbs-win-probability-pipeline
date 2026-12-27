@@ -2,7 +2,8 @@
 
 Final scores come only through the existing ingestion Lambda and capture contract, with this job's
 own tokens. Regular weeks 14 and 15 are captured once: the first completed dated capture is reused
-on later days. The postseason is captured once per day. Forecasting runs are found only from the
+on later days. The postseason is captured once per day. A capture with no records at all is treated as
+failed, because every window has scheduled games. Forecasting runs are found only from the
 planner's deterministic run tokens; nothing lists the bucket or picks a "latest" object. Forecasts
 are read from hash-checked weekly summaries, never recomputed, and no model is loaded.
 
@@ -123,13 +124,20 @@ def capture_event(window, capture_token):
 
 
 def receipt_reference(store, capture_token):
-    """('completed', source reference), ('failed', None) or ('absent', None) for one capture token."""
+    """('completed', source reference), ('failed', None) or ('absent', None) for one capture token.
+
+    An empty CFBD response is stored as a completed capture, but it holds no final scores, so it counts as
+    failed here. It is never reused or refetched; the next day's token makes the next capture. A response
+    with games but no finished ones is still completed.
+    """
     hashed = digest(capture_token.encode())
     base = store.prefix+'/cloud-ingestion/runs/'+hashed
     receipt = store._get(base+'/complete.json', optional=True)
     if receipt is None:
         return ('failed' if store._get(base+'/failure.json', optional=True) is not None else 'absent'), None
     completed = baseline.read_json(receipt)
+    if completed['record_count'] == 0:
+        return 'failed', None
     return 'completed', {'season': SEASON, 'manifest_name': completed['manifest_key'].rsplit('/', 1)[1],
                          'raw_sha256': completed['raw_sha256'], 'manifest_sha256': completed['manifest_sha256'],
                          'capture_token_sha256': hashed, 'capture_receipt_sha256': digest(receipt)}

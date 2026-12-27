@@ -32,8 +32,8 @@ The function reads only our own stored, hash-verified objects; it never calls CF
 - **Results (Week 14 to the postseason).** Results objects written by the daily results job
   (`results.json`, accepted only if its SHA-256 equals its receipt), newest first. **Each week comes
   entirely from the newest results object whose final-score capture for that week completed.** If
-  the newest run's capture for a week failed, that week falls back to the last completed capture
-  and its games and metrics. Weeks 14 and 15 are captured once, and later runs reuse that capture.
+  the newest run's capture for a week failed or held no games at all, that week falls back to the
+  last completed capture and its games and metrics. Weeks 14 and 15 are captured once, and later runs reuse that capture.
   Either way, `scores_as_of` is when the scores shown were fetched from CFBD (the capture's recorded
   `retrieved_at`), not when a results run last used them. A week shows `outcome_capture_pending`
   only when no completed capture for it exists in any results object. Games, reasons and metrics of

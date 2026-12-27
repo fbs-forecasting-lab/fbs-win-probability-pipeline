@@ -844,6 +844,65 @@ class ResultsJobTests(unittest.TestCase):
         record = json.loads(self.client.objects[alert_key])
         self.assertFalse(record['retraining_authorized']); self.assertFalse(record['operational_publication_authorized'])
 
+    def test_empty_postseason_response_counts_as_failed_until_the_next_day(self):
+        good = self.finals[('postseason', 1)]
+        self.finals[('postseason', 1)] = []
+        facts = self.run_day(date(2026, 12, 18))
+        doc = self.document(facts)
+        self.assertEqual(doc['windows']['postseason']['outcome_source'], {'capture_token': 'fbs-results-2026-p01-20261218', 'state': 'failed'})
+        self.assertEqual({u['reason'] for u in doc['unscored'] if u['window'] == 'postseason'}, {'outcome_capture_pending'})
+        self.assertEqual((doc['windows']['week14']['matched'], doc['windows']['week15']['matched']), (1, 1))
+        self.assertEqual(self.sent, [('fbs-results-2026-20261218', 'results_capture_failed', 'warning')])
+        # The capture itself is stored as completed with no records, and its token is never fetched again.
+        run = f'{PREFIX}/cloud-ingestion/runs/{digest(b"fbs-results-2026-p01-20261218")}'
+        receipt = json.loads(self.client.objects[run + '/complete.json'])
+        self.assertEqual((receipt['state'], receipt['record_count']), ('completed', 0))
+        self.finals[('postseason', 1)] = good
+        self.fetches.clear()
+        self.assertEqual(self.run_day(date(2026, 12, 18)), facts)
+        self.assertEqual(cloud_results.final_scores(self.store, 'postseason', date(2026, 12, 18), None, self.invoke),
+                         ('fbs-results-2026-p01-20261218', 'failed', None))
+        self.assertEqual((self.fetches, len(self.sent)), ([], 1))
+        self.client.now = utc('2026-12-19T13:00:00Z')
+        doc = self.document(self.run_day(date(2026, 12, 19), clock='2026-12-19T13:05:00Z'))
+        self.assertEqual((self.fetches, len(self.sent)), ([('postseason', 1)], 1))
+        self.assertEqual((doc['windows']['postseason']['outcome_source']['state'], doc['windows']['postseason']['matched']), ('completed', 1))
+
+    def test_empty_regular_week_response_is_never_reused(self):
+        for window, stem, week in (('week14', 'w14', 14), ('week15', 'w15', 15)):
+            with self.subTest(window):
+                self.setUp()
+                good, self.finals[('regular', week)] = self.finals[('regular', week)], []
+                days = {}
+                for day in (18, 19, 20, 21):
+                    if day == 20:
+                        self.finals[('regular', week)] = good
+                    self.fetches.clear(); self.sent.clear()
+                    self.client.now = utc(f'2026-12-{day}T13:00:00Z')
+                    doc = self.document(self.run_day(date(2026, 12, day), clock=f'2026-12-{day}T13:05:00Z'))
+                    source = doc['windows'][window]['outcome_source']
+                    days[day] = (source['capture_token'], source['state'], doc['windows'][window]['matched'],
+                                 self.fetches.count(('regular', week)), [code for _, code, _ in self.sent])
+                token = f'fbs-results-2026-{stem}-202612'
+                self.assertEqual(days, {18: (token + '18', 'failed', 0, 1, ['results_capture_failed']),
+                                        19: (token + '19', 'failed', 0, 1, ['results_capture_failed']),
+                                        20: (token + '20', 'completed', 1, 1, []),
+                                        21: (token + '20', 'completed', 1, 0, [])})  # the first capture with games
+
+    def test_response_with_no_finished_games_is_still_completed(self):
+        for key, rows in self.finals.items():
+            self.finals[key] = [dict(r, completed=False, homePoints=None, awayPoints=None) for r in rows]
+        doc = self.document(self.run_day(date(2026, 12, 18)))
+        self.assertEqual({w: (s['outcome_source']['state'], s['matched']) for w, s in doc['windows'].items()},
+                         {w: ('completed', 0) for w in ('week14', 'week15', 'postseason')})
+        self.assertNotIn('outcome_capture_pending', {u['reason'] for u in doc['unscored']})
+        self.assertIn('not_final', {u['reason'] for u in doc['unscored']})
+        self.assertEqual((doc['alert_references'], self.sent), ([], []))
+        self.fetches.clear(); self.client.now = utc('2026-12-19T13:00:00Z')
+        doc = self.document(self.run_day(date(2026, 12, 19), clock='2026-12-19T13:05:00Z'))
+        self.assertEqual(self.fetches, [('postseason', 1)])  # regular weeks reuse it, as before
+        self.assertEqual(doc['windows']['week14']['outcome_source']['capture_token'], 'fbs-results-2026-w14-20261218')
+
     def test_performance_alert_reaches_the_topic(self):
         with patch.object(cloud_results.results, 'performance_issue',
                           side_effect=lambda scope, s, h: {'code': 'results_performance_change_' + scope, 'severity': 'warning',
