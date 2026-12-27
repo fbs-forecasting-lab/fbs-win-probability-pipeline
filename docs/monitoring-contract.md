@@ -72,8 +72,9 @@ A rejected game counts as already played when its stored reasons say it was comp
 when its stored kickoff is at or before the forecast cutoff. The clock is never used. The
 report shows the number as `quality.already_played`. If no other game remains, the rate is
 null and raises no issue. A kickoff that is missing or still to be decided, and every
-normalization exclusion, still counts. The definition changed on `feature/hardening`
-(not deployed yet); earlier reports counted already-played games as exclusions.
+normalization exclusion, still counts. The definition changed with
+the deployment of December 27, 2026 (UTC); earlier reports counted already-played games as
+exclusions.
 
 PSI summarizes how two binned distributions differ; numeric means, bin cutpoints,
 sample counts and binary counts are retained. Empty/small samples have descriptive

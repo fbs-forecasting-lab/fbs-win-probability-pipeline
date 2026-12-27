@@ -914,7 +914,7 @@ There are two kinds of email.
 | `quarantine_rate`, `exclusion_rate`, `missing_history_rate`, `stale_observation` | warning | A data-quality rate passed its policy limit |
 | `distribution_change_<feature>` | warning | A feature distribution moved away from training (not proof that the model is wrong) |
 | `results_performance_change_<window>` | warning | Results are worse than the holdout by more than the policy limit |
-| `results_capture_failed` | warning | A final-score capture failed or, once the [hardening plan](#hardening-deploy-plan-not-deployed) is deployed, returned no games; the next day uses a new token |
+| `results_capture_failed` | warning | A final-score capture failed or returned no games; the next day uses a new token |
 | `results_processing_failure` | critical | The results job stopped at the named stage |
 
 ### How a person reviews an alert
@@ -1966,8 +1966,9 @@ because no other stack, schedule or object was changed.
 
 ## Hardening
 
-**NOT DEPLOYED.** These changes are on `feature/hardening`, built and tested offline.
-The live functions still run the earlier code until the deployment plan below is approved.
+**DEPLOYED** on Saturday, December 26, 2026, between 9:50 and 10:03 PM ET. See
+[Deployment record (hardening)](#deployment-record-hardening), which also lists what a live run has
+not proven yet.
 
 ### CFBD retry and failure reason
 
@@ -2100,10 +2101,11 @@ dependency folder.
 with the reason and SHA-256 for each. `tests/test_protected_files.py` fails if one changes, or if the
 code starts hashing a file the list does not name.
 
-### Hardening deploy plan (NOT DEPLOYED)
+### Hardening deploy plan
 
-**Status: NOT DEPLOYED.** Nothing in this plan has run. Each change set needs Hampton's review
-before it executes. Run everything as `hampton-admin`.
+The plan as written before the deployment, except for one corrected check, marked below. It ran on
+December 26; see [Deployment record (hardening)](#deployment-record-hardening). Each change set needed
+Hampton's review before it executed. Run everything as `hampton-admin`.
 
 **Quiet times.** Do no AWS work from **12:30 to 12:52 PM ET on any day** (results job) or from
 **1:00 to 1:15 PM ET on Mondays and Thursdays** (weekly run). Start a step only if it can finish
@@ -2186,9 +2188,10 @@ Checks after it completes:
   and sends the alarm email.
 - Do **not** replay an older weekly execution through monitoring. Its report was claimed with the
   earlier code, so the new code would refuse it and email a critical `monitoring_processing_failure`.
-- After the next Monday or Thursday 1:07 PM ET run, the report has `quality.already_played`,
-  `exclusion_rate` matches the new formula, and the two reviewed drift warnings are still
-  `suppressed`.
+- After the next Monday or Thursday 1:07 PM ET run, the report has `quality.already_played` and
+  `exclusion_rate` matches the new formula. (Corrected December 26:) the drift check needs at least 30
+  games to forecast. With fewer, it reports `insufficient_data` and raises no drift warnings, so the two
+  reviewed warnings do not appear. With 30 or more, they are still `suppressed` if they appear.
 
 **3. Results (`fbs-results`).** Do this after that day's 12:37 PM ET results run has completed.
 
@@ -2242,3 +2245,60 @@ Checks after it completes:
   capture as completed again. If an empty capture was stored for Week 14 or 15 while the new code was
   live, stop and review first: the older code would reuse it on later days.
 - The uploaded ZIPs stay in the bucket. Nothing is deleted.
+
+### Deployment record (hardening)
+
+Deployed from `feature/hardening` at `5ca78d8` on Saturday, December 26, 2026, running as
+`hampton-admin`. Times below are UTC on December 27 (9:14 to 10:03 PM ET on December 26). Hampton
+approved each change set after reviewing it and before it ran. No step fell in a quiet time. Redacted
+evidence is in ignored `data/processed/hardening-deploy-20261226/`.
+
+**Preflight.** 656 tests passed, the 20 protected files were identical to `main`, no weekly run was in
+progress, and the live code was `1c7a7f3e…`, `82e69082…` and `859da157…` as planned. The stored
+Week 14 and Week 15 captures held 10 games and 1 game, so neither is captured again.
+
+**Change sets.** None replaced a resource, and each matched the plan.
+
+| Stack | Change set | Started | UPDATE_COMPLETE | Changes |
+| --- | --- | --- | --- | --- |
+| `fbs-cloud-ingestion` | `hardening-gate2-20261226-2148` | 02:50:21 | 02:50:40 | Modify `Ingestion` (code, handler) |
+| `fbs-cloud-monitoring` | `hardening-gate4-20261226-2152` | 02:54:41 | 02:55:14 | Modify `Monitor` (code, `ALLOW_ALERT_SIMULATION` = `false`) and `Review` (code) |
+| `fbs-results` | `hardening-gate6-20261226-2158` | 03:02:10 | 03:02:35 | Modify `Results` (code) |
+
+The only parameters that changed were `CodeKey` in each stack and `AllowAlertSimulation` in monitoring.
+
+**Code.** Each ZIP was uploaded once and read back identical. Each Lambda `CodeSha256` equals its ZIP.
+
+| Function | ZIP SHA-256 | Previous | Files that differ | Runtime |
+| --- | --- | --- | --- | --- |
+| `fbs-cloud-ingestion` | `af11e625a2f08c30cefcf073bafb40ef05323beb6e4699caeb6f75b029a2e261` | `1c7a7f3e…` | adds `retrying_ingestion.py` | Auto (not pinned, as before) |
+| `fbs-pipeline-monitoring`, `fbs-monitoring-review` | `6369f52a7aec4c65a47b96648c3bcc345bfc94023eec23b3929eb9852db8123b` | `82e69082…` | `monitoring_metrics.py`, `cloud_results.py` | Manual, `eaebdc111547…` |
+| `fbs-results` | the same `6369f52a…` ZIP | `859da157…` | the five files listed in the plan | Manual, `eaebdc111547…` |
+
+The code keys are `<prefix>/cloud-ingestion-code/hardening/<sha256>.zip` and
+`<prefix>/cloud-artifacts/cloud-monitoring/<sha256>.zip`.
+
+**Checks.** All passed.
+
+| Check | Result |
+| --- | --- |
+| Settings | Handlers as planned. Compared with the before-images, nothing else changed in the four functions |
+| Ingestion replay | One replay of the completed token `fbs-results-2026-w15-20261218` returned the stored receipt. 911 objects before and after, none modified, and no `cfbd_fetch` log line |
+| `REVIEWED_WARNINGS` | Unchanged, one approved review |
+| Rule `fbs-monitoring-after-run` | ENABLED, same target |
+| Schedules | `fbs-results-daily` and `fbs-weekly-planner-postseason-monthu` ENABLED, times and end dates unchanged |
+| Alarms | All seven OK, same actions |
+| Public API | 200, 92 games scored (66 in Week 13, 8 in Week 14, 1 in Week 15, 17 in the postseason) |
+
+No function was invoked except for that one replay, and CFBD was not called.
+
+**Not yet proven.** No scheduled run has used the new code. Still to check, read-only:
+
+- **Sunday, December 27, 12:37 PM ET results run:** the first real CFBD fetch through the new entry
+  point, which should log one `cfbd_fetch outcome=...` line for the postseason capture, and the first
+  run of the new results code. Weeks 14 and 15 should keep their capture tokens and metrics.
+- **Monday, December 28, 1:07 PM ET weekly run:** the first report with `quality.already_played` and the
+  new exclusion rate. Expect `insufficient_data` from the drift check if fewer than 30 games are
+  forecast.
+
+A CFBD retry and an empty final-score capture have been tested only offline.

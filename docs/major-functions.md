@@ -213,8 +213,8 @@ counts as dated observations rather than guarantees for a fresh request.
   durable capture checkpoint, and the existing `S3Store.upload_raw` flow. It
   verifies both final objects before publishing success. All injectable
   dependencies support offline tests; none are supplied through event payloads.
-- `src.pipeline.retrying_ingestion.handler(event, context)` is the template's entry
-  point (not deployed yet; see "Hardening" in the [weekly runbook](weekly-cloud-runbook.md)).
+- `src.pipeline.retrying_ingestion.handler(event, context)` is the deployed entry
+  point since December 27, 2026 (UTC); see "Hardening" in the [weekly runbook](weekly-cloud-runbook.md).
   It runs the same checks and the unchanged `capture_run`, but its fetch allows up to
   two HTTP attempts and logs one line with the outcome, elapsed seconds and a safe
   failure reason. It is packaged only in the ingestion ZIP.
