@@ -2,7 +2,7 @@
 
 > **Note:** This document records work from November 2026, and its status lines may be out of date. The [weekly pipeline runbook](weekly-cloud-runbook.md) describes the live system.
 >
-> Still useful: the steps for taking down the public page, in [Rollback](#rollback---proposed-not-executed).
+> Hampton unpublished the page on December 29, 2026, because the [live dashboard](https://hamptonabbott.com/projects/fbs-win-probability/dashboard/) replaced it. The `gh-pages` branch is kept as a record.
 
 ## PM-11 publication completed - November 21, 2026
 

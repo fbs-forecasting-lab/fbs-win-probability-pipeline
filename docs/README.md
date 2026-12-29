@@ -31,7 +31,7 @@ Some runbooks combine current instructions with dated records of how each part w
 | [Monitoring](cloud-monitoring-runbook.md) | The first monitoring deployment, and how to stop the monitoring and review functions |
 | [Written summaries and sportsbook comparison](cloud-stakeholder-runbook.md) | Deploying these two optional functions, and how to stop them |
 | [Sportsbook data capture](sportsbook-verification-runbook.md) | Storing the odds provider's key and making one matched comparison |
-| [Public monitoring page](monitoring-publication-review.md) | How the saved demonstration page was published, and how to take it down |
+| [Public monitoring page](monitoring-publication-review.md) | How the saved demonstration page was published in November 2026; it was taken down on December 29, 2026, when the live dashboard replaced it |
 
 ## Data and model rules
 
