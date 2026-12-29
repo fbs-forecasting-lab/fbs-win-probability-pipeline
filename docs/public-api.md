@@ -11,7 +11,7 @@ results for the portfolio website. It has been live since December 22, 2026; see
 | Query parameters | None; any are ignored |
 | Response | `application/json`, UTF-8, about 27 KB |
 | Caching | `Cache-Control: public, max-age=300`; the function also caches the built document in memory for 5 minutes |
-| CORS | `GET` and `OPTIONS` from `https://hamptonabbott.com` and `https://www.hamptonabbott.com`, plus one website preview origin (stack parameter `AllowedOrigins`) |
+| CORS | `GET` and `OPTIONS` from `https://hamptonabbott.com` and `https://www.hamptonabbott.com` only (stack parameter `AllowedOrigins`) |
 | Rate limit | Stage throttling: burst 10, steady 5 requests per second; excess gets HTTP 429 |
 | Errors | `503` with `{"error": "temporarily_unavailable", "message": "..."}` and `Cache-Control: no-store`. No internal details are ever returned |
 | Freshness | Results refresh daily after the 12:37 ET results job; each week's `scores_as_of` says when its scores were fetched from CFBD; `stale` is `true` when the newest results are more than 2 days old |

@@ -1932,6 +1932,16 @@ confirmed that both emails arrived. An earlier OK email, at 13:31 ET, came from 
 API Gateway publishes `5xx` with only the `ApiId` dimension, as the alarm expects; the metric was not
 listed right after the deploy and appeared within a few minutes.
 
+**Update, Tuesday, December 29, 2026: preview origin removed.** At 10:19 AM ET, change set
+`remove-preview-origin-20261229`, approved by Hampton, removed the website preview origin, so
+`AllowedOrigins` now holds only the two default origins. It made one `Modify`, the HTTP API's CORS
+settings, with no replacement; the template, the other parameters and the Lambda `CodeSha256` are
+unchanged. Both default origins still get 200 and their own `access-control-allow-origin`; the
+removed origin and `https://example.com` get no allow-origin header. During the checks one request
+got a 503 because four were sent at once and the function's reserved concurrency is 2, which put
+`fbs-public-api-errors` in ALARM at 10:21 AM ET until it returned to OK by itself at 10:26 AM ET.
+Evidence is in ignored `data/processed/public-api-origin-20261229/`.
+
 ### Deployment record (public note correction)
 
 Deployed from `fix/public-api-note` at `aa9c005` on Tuesday, December 22, 2026, running as
