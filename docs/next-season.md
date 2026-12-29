@@ -9,6 +9,7 @@
 ## Improve the model
 
 - Test features from the current season, using only games finished before each forecast.
+- Adjust for opponent strength. Scoring margin counts the same against any FBS opponent, so a team with a hard schedule can look weaker than it is. Example: for the 2026 Birmingham Bowl, the model gave East Carolina a 64.2% chance against South Carolina, based only on 2025 results. East Carolina's average margin that season was about 11 points better, but South Carolina played an SEC schedule.
 - Choose the validation and final test seasons before comparing models. Don't tune on the 2025 results.
 - Add uncertainty ranges, and results by time of season and team group.
 - Check whether the probabilities need calibration, and write down the decision.
