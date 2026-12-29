@@ -729,7 +729,7 @@ class PackagingTests(unittest.TestCase):
         self.refuses(lambda t: function(t).pop('RuntimeManagementConfig'))
         self.refuses(lambda t: function(t).update(RuntimeManagementConfig={'UpdateRuntimeOn': 'Auto'}))
         self.refuses(lambda t: function(t)['RuntimeManagementConfig'].update(RuntimeVersionArn='arn:aws:lambda:us-east-1::runtime:' + 'f' * 64))
-        self.refuses(lambda t: function(t).update(ReservedConcurrentExecutions=10))
+        self.refuses(lambda t: function(t).update(ReservedConcurrentExecutions=2))
         self.refuses(lambda t: function(t).update(Timeout=900))
         self.refuses(lambda t: function(t).update(Timeout=10))
         integration = lambda t: next(r['Properties'] for r in t['Resources'].values()

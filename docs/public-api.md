@@ -211,9 +211,10 @@ Expected cost is **$0 at portfolio traffic** (a few hundred requests a month):
 - HTTP API: $1.00 per million requests after any free tier. 10,000 requests cost about $0.01.
 - Lambda: 256 MB and well under a second per uncached request; the always-free tier covers this.
 - S3: a rebuild makes about 30 to 70 small GET requests, at most once per 5 minutes per warm
-  function instance (reserved concurrency 2). Even constant traffic around the clock would stay
-  near 1 million GETs a month (about $0.40); real traffic is a tiny fraction of that.
+  function instance (reserved concurrency 10). Even constant traffic around the clock would stay
+  near 6 million GETs a month (about $2.40, plus about $0.40 for the list requests); real traffic
+  is a tiny fraction of that.
 - CloudWatch: one alarm over three metrics, one log metric filter (one custom metric) and 14-day
   logs. These fit inside the free tier alongside the existing six alarms.
 
-The stage throttle (5 requests per second) and reserved concurrency (2) cap the worst case.
+The stage throttle (5 requests per second) and reserved concurrency (10) cap the worst case.

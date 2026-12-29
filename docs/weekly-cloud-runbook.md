@@ -1719,7 +1719,7 @@ Ten resources, none of which touch an existing stack:
   `https://hamptonabbott.com,https://www.hamptonabbott.com`; exact HTTPS origins only, never a
   wildcard), with methods GET and OPTIONS and no credentials.
 - **Function** `fbs-public-api`: python3.14, Manual runtime pin on `python:3.14.mainline.v118`
-  (the same `RuntimeVersionArn` as the monitoring and results functions), reserved concurrency 2,
+  (the same `RuntimeVersionArn` as the monitoring and results functions), reserved concurrency 10,
   timeout 20 s, 256 MB. The API integration waits 22 s, so the function's own timeout always comes
   first (HTTP APIs allow at most 30 s). Its environment holds only the bucket, prefix and approved
   model reference.
@@ -1941,6 +1941,15 @@ removed origin and `https://example.com` get no allow-origin header. During the 
 got a 503 because four were sent at once and the function's reserved concurrency is 2, which put
 `fbs-public-api-errors` in ALARM at 10:21 AM ET until it returned to OK by itself at 10:26 AM ET.
 Evidence is in ignored `data/processed/public-api-origin-20261229/`.
+
+**Update, Tuesday, December 29, 2026: reserved concurrency 2 to 10.** At 10:36 AM ET, change set
+`raise-concurrency-20261229`, approved by Hampton, raised the function's reserved concurrency to 10
+to match the API's burst limit. It made one `Modify`, `ReservedConcurrentExecutions`, with no
+replacement; every parameter, the Lambda `CodeSha256` and the burst and rate limits are unchanged.
+Both default origins get 200 and their own `access-control-allow-origin`. Six requests sent at the
+same moment all got 200, with no throttles, and all seven alarms were `OK` at 10:42 AM ET. The
+account's unreserved concurrency went from 386 to 378. To undo it, set the value back to 2 with a
+reviewed change set. Evidence is in ignored `data/processed/public-api-concurrency-20261229/`.
 
 ### Deployment record (public note correction)
 
