@@ -4,6 +4,8 @@
 
 A serverless AWS pipeline that forecasts college football games. It collects game data, estimates each home team's chance of winning, saves the forecast before kickoff, and then grades itself against the final score.
 
+**See it live:** [dashboard](https://hamptonabbott.com/projects/fbs-win-probability/dashboard/) · [case study](https://hamptonabbott.com/projects/fbs-win-probability/)
+
 It has run on a schedule since November 30, 2026, and is set to continue through the national championship on January 25, 2027.
 
 **Built with:** Python · scikit-learn · AWS Lambda, Step Functions, EventBridge Scheduler, S3, SageMaker Model Registry, API Gateway, SNS, CloudWatch and CloudFormation
@@ -13,7 +15,7 @@ It has run on a schedule since November 30, 2026, and is set to continue through
 - **Runs on its own.** Forecasts run on a schedule, and results are collected and scored every day.
 - **Forecasts are locked in early.** Only forecasts stored before kickoff are scored, and their files are checked against recorded SHA-256 hashes.
 - **A person stays in charge.** Scheduled runs use only a model version approved in SageMaker Model Registry. New drift and performance alerts are emailed for review, and the model never retrains itself.
-- **Results are public, good or bad.** A read-only API serves the saved forecasts and scores next to a simple baseline.
+- **Results are [public](https://hamptonabbott.com/projects/fbs-win-probability/dashboard/), good or bad.** A read-only API serves the saved forecasts and scores next to a simple baseline.
 - **Tested offline.** More than 650 tests run without AWS credentials or a network connection.
 
 ## Results
@@ -28,7 +30,7 @@ The baseline gives every game the same home-win probability, taken from the trai
 | Brier score | **0.211** | 0.242 |
 | Log loss | **0.610** | 0.676 |
 
-**Live 2026 forecasts:** 97 games scored from Week 13 through December 28, 2026, taken from the project's public API.
+**Live 2026 forecasts:** 97 games scored from Week 13 through December 28, 2026, taken from the project's public API. The [live dashboard](https://hamptonabbott.com/projects/fbs-win-probability/dashboard/) has the current numbers.
 
 | | Model | Baseline |
 | --- | ---: | ---: |
