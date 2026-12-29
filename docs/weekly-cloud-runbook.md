@@ -552,6 +552,10 @@ with verification step 8.
 deployed `fbs-weekly-pipeline` workflow, watches it, and shows the forecasts it
 stored.
 
+It is kept as a record of the demo on November 30, 2026, and could start a live run
+only from November 30 to December 7, 2026. Leave `RUN_LIVE = False`: the rehearsal
+still works but sends nothing to AWS.
+
 - **Start.** It reads the pinned history and model from the deployed planner's
   configuration (read-only), builds the Week 14 request the planner would build
   (cutoff = the start minute + 45 minutes), checks it against the weekly
