@@ -63,7 +63,7 @@ Some runbooks combine current instructions with dated records of how each part w
 
 | Document | What it covers |
 | --- | --- |
-| [Ideas for next season](next-season.md) | Data sources to look into before expanding the model |
+| [Ideas for next season](next-season.md) | What to do before the 2027 season, and ways to improve the model |
 
 ## Older records
 
