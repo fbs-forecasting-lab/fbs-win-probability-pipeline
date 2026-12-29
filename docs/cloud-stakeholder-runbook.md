@@ -11,7 +11,7 @@ refusal invocation allowance and single provider request are exhausted. The
 commands below preserve the reviewed procedure, not permission to run it again;
 further workloads require separate authorization. See the
 [contract](stakeholder-insights-contract.md) and
-[actual verification record](cloud-stakeholder-verification.md).
+[actual verification record](archive/verification/cloud-stakeholder-verification.md).
 
 ## Concrete candidate
 
@@ -285,7 +285,7 @@ identical. Both functions remain active at concurrency one. Market secret access
 schedules, delivery, alarm actions, notifications and public display stay disabled.
 No other workload ran. Free-plan coverage remained active with $119.99 reported
 credits; billing/credit updates can lag consumption. The
-[verification record](cloud-stakeholder-verification.md) contains measured duration,
+[verification record](archive/verification/cloud-stakeholder-verification.md) contains measured duration,
 memory, provenance and replay evidence. Private evidence is ignored under
 `data/processed/pm07a-deployment-20261121T043424Z/`. The package/template and all
 original approval hashes remain unchanged; only sanitized documentation changed.

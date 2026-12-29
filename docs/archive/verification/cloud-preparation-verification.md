@@ -62,7 +62,7 @@ deployment packages and proposals remain ignored and outside Git.
 
 The historical PM-03B failure and PM-03C local checks below are retained as the
 record of how recovery was prepared; their incomplete status is superseded by
-the verified PM-03D result above. See the [runbook](cloud-preparation-runbook.md).
+the verified PM-03D result above. See the [runbook](../../cloud-preparation-runbook.md).
 
 ## PM-03C local recovery preparation — not executed in AWS
 
@@ -108,7 +108,7 @@ template. They propose an existing-stack update, concurrency restoration to one,
 and **at most four additional preparation invocations** within the eleven
 remaining. They permit **zero CFBD requests and zero new Athena executions**.
 On failure only preparation is disabled, with evidence preserved. See the
-[runbook recovery sequence](cloud-preparation-runbook.md).
+[runbook recovery sequence](../../cloud-preparation-runbook.md).
 
 Cloud parity, six-file dataset publication, completed replay and the two negative
 tests are still unverified. The SQL-derived 2,194/740/59 counts remain diagnostic,
@@ -222,7 +222,7 @@ yet deployed/executed at that stage.** PM-02 ingestion was already verified.
   backfill tokens had no existing ledger objects at inspection time.
 
 The ignored readiness directory records final artifact/template/proposal hashes
-for a later approval. See the [runbook](cloud-preparation-runbook.md) for exact
+for a later approval. See the [runbook](../../cloud-preparation-runbook.md) for exact
 resources, bounded smoke/backfill scope and failure/cleanup procedures. Historical
 availability remains unknown and all retrospective/unapproved flags are intact.
 No cloud training, inference, operational forecast approval or full serverless

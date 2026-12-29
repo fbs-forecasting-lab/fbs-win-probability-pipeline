@@ -5,7 +5,7 @@ PM-06C continuation completed the bounded AWS smoke after the preserved local
 controller stops. **Both functions are at reserved concurrency one; all seven
 monitoring and four review invocations are spent.** No further workload is
 authorized by that allowance. Use the [contract](monitoring-contract.md) for
-strict fields and the [verification summary](cloud-monitoring-verification.md)
+strict fields and the [verification summary](archive/verification/cloud-monitoring-verification.md)
 for completed evidence. This slice does not complete operational forecasting.
 
 The weekly schedule and monitoring rule remain DISABLED, alarm actions remain
@@ -172,7 +172,7 @@ disabled rule, non-delivering alarms and unchanged predecessors before smoke.
 PM-06C completed this exact sequence. Step 1 was accepted from preserved verified
 PM-06B evidence, never invoked again. Six additional monitor and four review
 calls reached the cumulative seven/four limits. Do not repeat this smoke under
-the spent allowance. The [verification summary](cloud-monitoring-verification.md)
+the spent allowance. The [verification summary](archive/verification/cloud-monitoring-verification.md)
 records each actual outcome, timings, counts, replay checks and remaining gaps.
 
 Create a new ignored evidence directory. Invoke each event once with

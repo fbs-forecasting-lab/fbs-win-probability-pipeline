@@ -4,7 +4,7 @@ PM-07 adds two private cloud adapters. PM-07A deployed the exact candidate and
 verified a genuine Bedrock explanation, replay and source/conflict refusals in
 AWS Linux. The market handler's unconfigured-access guard also ran, but genuine
 market capture/comparison remains unverified. See the
-[verification record](cloud-stakeholder-verification.md) and
+[verification record](archive/verification/cloud-stakeholder-verification.md) and
 [deployment runbook](cloud-stakeholder-runbook.md). The original predictor,
 training procedure, operational approval controls and deployed predecessors are
 unchanged.

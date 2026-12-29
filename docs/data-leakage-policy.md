@@ -136,7 +136,7 @@ reschedules, and source-version eligibility remain separate implementation work.
 The November 20 cloud verification captured 70 records and preserved these limits
 through replay and conflict rejection. Successful AWS execution establishes the
 capture mechanism, not point-in-time forecasting approval. See the
-[sanitized verification summary](cloud-ingestion-verification.md).
+[sanitized verification summary](archive/verification/cloud-ingestion-verification.md).
 
 ## Cloud preparation (PM-03D; deployed and verified in recovery-only mode)
 
@@ -198,7 +198,7 @@ zero eligible rows and zero predictions, and the distinct Week 13 input produced
 53 retrospective predictions with the same protected model and no fit. All
 processing completions remained withheld/unapproved; no source publication time
 was invented. The schedule stays disabled. See the
-[dated verification](weekly-cloud-verification.md).
+[dated verification](archive/verification/weekly-cloud-verification.md).
 
 ## Explanation and market timing (PM-07A)
 

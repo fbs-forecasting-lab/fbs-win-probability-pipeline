@@ -1,6 +1,6 @@
 # PM-08 proposed release, training and publication actions
 
-**PM-13C update:** [Inference-only recovery preparation](managed-inference-recovery.md) now passes native timestamp-archive verification locally. The original training is complete; a separate consumer image and unpublished candidate receipt are pinned. Cloud inference and independent fit-count corroboration remain unverified. Earlier sections below preserve dated evidence.
+**PM-13C update:** [Inference-only recovery preparation](../verification/managed-inference-recovery.md) now passes native timestamp-archive verification locally. The original training is complete; a separate consumer image and unpublished candidate receipt are pinned. Cloud inference and independent fit-count corroboration remain unverified. Earlier sections below preserve dated evidence.
 
 **Nothing below authorizes deployment or publication.** The candidate is locally
 prepared, not requirement-complete. Private exact references and approval hashes
@@ -17,7 +17,7 @@ recurrence, delivery, provider work or main integration.
 **Current PM-13B result:** one corrected equivalent-scope ECR policy was accepted;
 the unchanged reviewed image and original request produced a Completed SageMaker
 job (2,194/740/59 rows, 53 training/billable seconds). Measured scores/calibration
-and seven artifact payloads passed inspection. [Verification](managed-training-verification.md)
+and seven artifact payloads passed inspection. [Verification](../../managed-training-verification.md)
 separates actual training from native receipt/inference acceptance: PAX timestamps
 are rejected by the original native parser: no receipt was published, bridge
 deployed or inference call executed.
@@ -28,13 +28,13 @@ by this document. Further compatibility work needs a concrete reviewed change.
 **Historical PM-13 result:** applied ml.m5.large quota 15 and FREE/ACTIVE eligible
 credits resolved the old access gate. The authorized attempt created only the
 new repository/roles/logs; ECR rejected the original reviewed repository policy
-before any upload or job. [Measured deployment status](managed-training-verification.md)
+before any upload or job. [Measured deployment status](../../managed-training-verification.md)
 records zero jobs/fits/inference calls and the policy blocker. Original pins and
 predecessors remain unchanged. The PM-09A/09B paragraphs below describe the
 historical preparation/access state, not today's applied quota.
 
 Syllabus p.5 explicitly names SageMaker or EC2; Lambda has no established exemption.
-[PM-09A readiness](managed-training-readiness.md) supersedes the earlier unverified
+[PM-09A readiness](../verification/managed-training-readiness.md) supersedes the earlier unverified
 container and unresolved adapter proposal. Existing OrbStack now executes the
 immutable Linux x86_64 image; actual `train` launch, channel/output paths, failures,
 SIGTERM, native trusted reload and synthetic parity passed. All 23 focused tests
@@ -57,7 +57,7 @@ Exact input/request, scoped training/caller/native-inference policies and trust
 are prepared privately. Six validation documents had no Access Analyzer findings;
 18 IAM simulations matched. Policy validation is not deployed-role verification.
 The immutable base/image/source/dependency bindings and bounded execution plan
-are in [the detailed proposal](managed-training-readiness.md). The request omits
+are in [the detailed proposal](../verification/managed-training-readiness.md). The request omits
 the optional RetryStrategy (explicit zero is invalid); SDK resubmission is disabled
 and a durable consumed-directory journal prevents ambiguous-response retries.
 Infrastructure restart/exactly-once behavior remains a cloud observation, not a
@@ -78,7 +78,7 @@ hash can only be populated after the single genuine job. No bridge was deployed.
 Public URL: [https://fbs-forecasting-lab.github.io/fbs-win-probability-pipeline/public-monitoring/](https://fbs-forecasting-lab.github.io/fbs-win-probability-pipeline/public-monitoring/).
 Publication commit: `212a659ceda0a04b76d8917f6435bb0045d7ccb6` on `gh-pages`; HTML SHA-256:
 `cd128621a8e5ca88b6ab1dac727546549b8845cf7cedca0efe5fda42f710d975`. Only `public-monitoring/index.html` and empty `.nojekyll` are in that
-isolated root tree. [Verification/review history](monitoring-publication-review.md)
+isolated root tree. [Verification/review history](../../monitoring-publication-review.md)
 records before/after hosting evidence, authorized content diff and rollback.
 
 The approved first branch push automatically enabled legacy branch-root Pages;

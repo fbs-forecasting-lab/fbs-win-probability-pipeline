@@ -254,7 +254,7 @@ evidence. A reviewed fix and fresh authorization are needed before updating or
 re-enabling preparation or submitting another query. Reuse the six captures;
 no new CFBD fetch is needed. Code changes affect selection identity, so do not
 assume they automatically reuse this execution. See the
-[verification summary](cloud-preparation-verification.md).
+[verification summary](archive/verification/cloud-preparation-verification.md).
 
 ## Implemented flow
 
@@ -489,7 +489,7 @@ deletion. Preserve bucket, captures, datasets, artifact and evidence.
 
 ## Verification limits and official references
 
-See the [dated local verification summary](cloud-preparation-verification.md) for
+See the [dated local verification summary](archive/verification/cloud-preparation-verification.md) for
 executed checks, counts and available-tool limitations.
 
 Tests run the exact SQL with synthetic data in SQLite,

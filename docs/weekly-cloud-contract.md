@@ -109,5 +109,5 @@ The bounded PM-05C verification exercised distinct Week 13 scoring with the same
 model, immutable replay, both request refusals and a zero-row cutoff outcome.
 Recovery retained original requests/tokens and the failed execution; only the
 reviewed raw season listing allowance changed. See the
-[verification summary](weekly-cloud-verification.md). This does not activate the
+[verification summary](archive/verification/weekly-cloud-verification.md). This does not activate the
 disabled schedule, approve later requests or establish operational eligibility.

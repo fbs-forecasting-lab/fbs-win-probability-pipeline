@@ -6,14 +6,14 @@ The current [submission candidate](final-documentation-review.md) supersedes the
 
 Prepared November 21, 2026. This is source for the December 1 PDF, not the final PDF or a claim that every requirement is complete. Managed-model receipt/inference compatibility, exact-fit corroboration, genuine alert review, recurring delivery and final release verification remain open; see [readiness checklist](final-readiness.md).
 
-A [four-page REVIEW DRAFT](final-documentation-review.md) and [offline build/QA guide](final-review-build.md) now provide a compact two-page core plus required appendices. Generated PDFs remain ignored and are not final submissions. The [genuine monitoring-review packet](monitoring-review-packet.md) awaits actual review; it is not an attestation.
+A [four-page REVIEW DRAFT](final-documentation-review.md) and [offline build/QA guide](final-review-build.md) now provide a compact two-page core plus required appendices. Generated PDFs remain ignored and are not final submissions. The [genuine monitoring-review packet](../verification/monitoring-review-packet.md) awaits actual review; it is not an attestation.
 
-PM-11 published the [static saved monitoring demonstration](https://fbs-forecasting-lab.github.io/fbs-win-probability-pipeline/public-monitoring/). Its date, pending labels and withheld approval remain explicit; this closes only the static public-view portion. [Publication verification](monitoring-publication-review.md) records its hash and two-file branch.
+PM-11 published the [static saved monitoring demonstration](https://fbs-forecasting-lab.github.io/fbs-win-probability-pipeline/public-monitoring/). Its date, pending labels and withheld approval remain explicit; this closes only the static public-view portion. [Publication verification](../../monitoring-publication-review.md) records its hash and two-file branch.
 
 PM-13B corrected the ECR representation without expanding access. The original
 SageMaker job completed with 2,194/740/59 rows and 53 training/billable seconds;
 actual holdout scores match historical Lambda values and calibration was checked.
-[Verification](managed-training-verification.md) separates this genuine training
+[Verification](../../managed-training-verification.md) separates this genuine training
 result from remaining gaps: PAX archive compatibility prevents native receipt/
 inference checks, and independent exact-fit corroboration from logs is absent.
 The reviewed image and protected Lambda system remain unchanged.
@@ -68,9 +68,9 @@ SOFTWARE.
 
 ## Classes and major functions (target one-half to one page, plus reference appendix)
 
-The complete class inventory and actual docstrings are in [class-reference.md](class-reference.md), to include as a compact appendix during PDF assembly. Data classes `GamesResponse`, `Snapshot`, `SeasonInput` and `OddsResponse` bind exact bytes or normalized rows to source metadata. `S3Store` handles private verified transfers; `CloudS3Store`, `PreparationStore`, `ModelingStore`, `WeeklyStore`, `MonitorStore` and `InsightsStore` confine domain reads/writes and immutable receipts. Typed errors terminate invalid operations; `StepFailed` stops dependent notebook cells. Several hashed cloud classes/functions lack inline docstrings; external contracts document them without invalidating deployed identities. This is a remaining source-documentation quality gap, not silently marked complete.
+The complete class inventory and actual docstrings are in [class-reference.md](../../class-reference.md), to include as a compact appendix during PDF assembly. Data classes `GamesResponse`, `Snapshot`, `SeasonInput` and `OddsResponse` bind exact bytes or normalized rows to source metadata. `S3Store` handles private verified transfers; `CloudS3Store`, `PreparationStore`, `ModelingStore`, `WeeklyStore`, `MonitorStore` and `InsightsStore` confine domain reads/writes and immutable receipts. Typed errors terminate invalid operations; `StepFailed` stops dependent notebook cells. Several hashed cloud classes/functions lack inline docstrings; external contracts document them without invalidating deployed identities. This is a remaining source-documentation quality gap, not silently marked complete.
 
-`cfbd.fetch_games` and `storage.save_snapshot` preserve API captures. `games.load_snapshot`/`normalize_snapshot` validate hashes, schemas and FBS eligibility. `dataset.build_dataset` constructs Y-1 win-rate/margin differences and home-field status; final scores are labels only. `baseline.load_dataset`, `train_baseline`, `load_trusted_model` and `predict.predict_saved_sample` enforce split/hash/model contracts. `evaluate_probabilities` reports Brier, log loss, accuracy and descriptive calibration. Actual cloud handlers orchestrate these functions; [major-functions.md](major-functions.md) supplies signatures and failure conditions. Proposed SageMaker `managed_training.run` reuses the same baseline, and `public_monitoring.build_view` prepares only allowlisted dated scalars without publishing.
+`cfbd.fetch_games` and `storage.save_snapshot` preserve API captures. `games.load_snapshot`/`normalize_snapshot` validate hashes, schemas and FBS eligibility. `dataset.build_dataset` constructs Y-1 win-rate/margin differences and home-field status; final scores are labels only. `baseline.load_dataset`, `train_baseline`, `load_trusted_model` and `predict.predict_saved_sample` enforce split/hash/model contracts. `evaluate_probabilities` reports Brier, log loss, accuracy and descriptive calibration. Actual cloud handlers orchestrate these functions; [major-functions.md](../../major-functions.md) supplies signatures and failure conditions. Proposed SageMaker `managed_training.run` reuses the same baseline, and `public_monitoring.build_view` prepares only allowlisted dated scalars without publishing.
 
 ## Step-by-step use and troubleshooting
 
@@ -84,9 +84,9 @@ cloud work. None of the cloud commands below was executed in PM-09B.
    refuse overwrite. This does not demonstrate cloud training.
 2. **Training source and consent.** Before any separately approved cloud run,
    verify the selected preparation completion receipt and all six dataset hashes.
-   The verified Lambda trainer is documented in the [modeling runbook](cloud-modeling-runbook.md).
+   The verified Lambda trainer is documented in the [modeling runbook](../../cloud-modeling-runbook.md).
    Its old workload allowance is exhausted. The SageMaker path is a distinct,
-   locally tested candidate in [managed readiness](managed-training-readiness.md).
+   locally tested candidate in [managed readiness](../verification/managed-training-readiness.md).
    PM-09B's quota request is pending; even approval would not authorize a job.
 3. **Cloud training after approval only.** Pin request/code/image/runtime and use
    the reviewed single-attempt controller. Fitting and evaluation run in AWS on
@@ -108,7 +108,7 @@ cloud work. None of the cloud commands below was executed in PM-09B.
    and higher is better, but discards probability detail. `calibration.json` has
    ten fixed bins with sample counts and observed win rates; empty bins are
    unavailable, not zero. These bins are descriptive and do not fit a calibration
-   model. The [reference notes](research-references.md) explain the scoring basis.
+   model. The [reference notes](../../research-references.md) explain the scoring basis.
 6. **Monitoring and stop conditions.** Pending labels mean rolling performance is
    unavailable; a distribution warning does not prove concept drift or authorize
    retraining. Review genuine findings truthfully, never present simulated smoke
@@ -154,8 +154,8 @@ The genuine LLM call used 257 input/42 output tokens to select seven verified fa
 
 ## Source references and final assembly
 
-Authority: DTSC 3602 syllabus pp.2,5–6; Final Documentation p.1; Final Demo Presentation p.1; newest instructor announcement as forwarded in PM-01; team Workplan pp.1–2, Initial Documentation pp.1–2 and Market Research pp.1–2. Primary course files stay private; see [final-readiness.md](final-readiness.md) for exact titles, scope and unavailable original announcement. The submitted market research cites South & Egros (2020), DOI 10.3233/JSA-190314, and Coleman (2025), DOI 10.1177/22150218251365223; these provide background, not evidence that this implementation matches their performance. PM-09B checked publisher/author research metadata and selected methods in [research-references.md](research-references.md), with access/version limitations stated. The final assembled bibliography balance and formatting remain pending.
+Authority: DTSC 3602 syllabus pp.2,5–6; Final Documentation p.1; Final Demo Presentation p.1; newest instructor announcement as forwarded in PM-01; team Workplan pp.1–2, Initial Documentation pp.1–2 and Market Research pp.1–2. Primary course files stay private; see [final-readiness.md](final-readiness.md) for exact titles, scope and unavailable original announcement. The submitted market research cites South & Egros (2020), DOI 10.3233/JSA-190314, and Coleman (2025), DOI 10.1177/22150218251365223; these provide background, not evidence that this implementation matches their performance. PM-09B checked publisher/author research metadata and selected methods in [research-references.md](../../research-references.md), with access/version limitations stated. The final assembled bibliography balance and formatting remain pending.
 
-Implementation evidence: [ingestion](cloud-ingestion-verification.md), [preparation](cloud-preparation-verification.md), [modeling](cloud-modeling-verification.md), [weekly](weekly-cloud-verification.md), [monitoring](cloud-monitoring-verification.md), [explanation](cloud-stakeholder-verification.md) and [market](sportsbook-verification.md) records. Service contracts are linked in their runbooks. No cloud demonstration was repeated for this draft.
+Implementation evidence: [ingestion](../verification/cloud-ingestion-verification.md), [preparation](../verification/cloud-preparation-verification.md), [modeling](../verification/cloud-modeling-verification.md), [weekly](../verification/weekly-cloud-verification.md), [monitoring](../verification/cloud-monitoring-verification.md), [explanation](../verification/cloud-stakeholder-verification.md) and [market](../../sportsbook-verification.md) records. Service contracts are linked in their runbooks. No cloud demonstration was repeated for this draft.
 
 Final assembly must preserve every required component, not delete the full license or class/tutorial content to force an exact page count. The assignment says approximately two pages; aim for concise README and class/function summaries, then a compact license/tutorial/reference appendix if necessary. PDF rendering, link checks and final length/layout review remain pending. Final PDF/code are due **December 1, 2026 at 10 a.m. Eastern**; PPTX is due **9 a.m.**, with a five-minute hard stop plus one-minute questions.

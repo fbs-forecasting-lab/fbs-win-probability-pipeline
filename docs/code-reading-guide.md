@@ -113,6 +113,6 @@ The offline example and historical `week_refresh`/`s3_demo` workflows run traini
 and inference locally. Separate cloud adapters have verified ingestion, Athena
 preparation, Lambda training/inference, weekly scoring, private monitoring and
 bounded explanation/sportsbook comparison. Operational forecasting remains
-unapproved. The [readiness checklist](final-readiness.md) records the unresolved
+unapproved. The [readiness checklist](archive/course/final-readiness.md) records the unresolved
 SageMaker/EC2 training requirement, disabled recurrence/delivery and pending
 outcomes. The public synthetic reading/running path requires no cloud access.

@@ -121,4 +121,4 @@ Detailed evidence, data, packages, models and private proposals remain ignored;
 credential-pattern scans found no hits. No public endpoint, alert infrastructure,
 automatic retraining or active recurrence was added. Operational approval,
 scheduling activation, monitoring and later weeks require separate review. See
-the [runbook](weekly-cloud-runbook.md) and [contract](weekly-cloud-contract.md).
+the [runbook](../../weekly-cloud-runbook.md) and [contract](../../weekly-cloud-contract.md).

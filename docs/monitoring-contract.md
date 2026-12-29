@@ -16,7 +16,7 @@ invocations in AWS without repeating the first report. Replay, historical
 application-failure detection, simulated review and the expected error alarm
 passed. At that time automatic delivery was disabled and no genuine alert had been
 reviewed or closed. See the [original runbook](cloud-monitoring-runbook.md) and
-[verification summary](cloud-monitoring-verification.md).
+[verification summary](archive/verification/cloud-monitoring-verification.md).
 
 ## Explicit inputs and immutable identity
 

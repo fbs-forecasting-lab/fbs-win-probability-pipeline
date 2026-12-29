@@ -14,7 +14,7 @@ The equivalent-scope ECR representation was accepted and read back. The original
 reviewed image was uploaded unchanged; one original SageMaker job completed with
 2,194/740/59 rows and 53 training/billable seconds. Actual six holdout metrics
 match historical Lambda values exactly; seven artifacts/calibration were inspected.
-[Verification and limits](managed-training-verification.md) records the measurements.
+[Verification and limits](../../managed-training-verification.md) records the measurements.
 
 Native receipt/inference acceptance is **not complete**: the service archive has
 PAX timestamps rejected by the unchanged image's native parser. A controller-only
@@ -31,7 +31,7 @@ and eligible-credit gates: ml.m5.large quota 15, FREE/ACTIVE and $119.973485
 estimated eligible credits. Under the later execution authorization, PM-13 created
 only the reviewed repository, roles and logs, then stopped when ECR rejected the
 original repository policy. No image upload, job, fit, private receipt or inference
-call occurred. [Actual deployment verification](managed-training-verification.md)
+call occurred. [Actual deployment verification](../../managed-training-verification.md)
 records retained resources, cost assumptions and the unresolved policy gate.
 The original image, request and approval baselines remain unchanged. Actual
 SageMaker training is still missing; waiting on the old quota case is no longer
@@ -227,7 +227,7 @@ in ignored evidence; credentials and local proposals/packages are never committe
 
 The one quota request has a related case open; identifiers and raw responses remain only in
 ignored evidence. No application or package changed. The final-documentation
-source now links [checked research references](research-references.md), separates
+source now links [checked research references](../../research-references.md), separates
 legacy Lambda and proposed SageMaker receipt contracts, and explains artifact
 inspection, evaluation and stop conditions without suggesting that old cloud
 allowances can be reused. All remaining managed execution gates above persist.

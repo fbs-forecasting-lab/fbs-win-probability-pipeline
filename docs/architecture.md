@@ -68,7 +68,7 @@ The Python 3.14 Lambda, scoped role, bounded logs and retry configuration are
 defined in `infra/cloud-ingestion.yaml`. This ingestion slice was **deployed and
 verified in AWS on November 20, 2026**: 70 records captured, identical replay,
 conflict rejection, and one CFBD attempt across three invocations. See the
-[sanitized verification summary](cloud-ingestion-verification.md). No automatic schedule exists. S3 remains the existing private data
+[sanitized verification summary](archive/verification/cloud-ingestion-verification.md). No automatic schedule exists. S3 remains the existing private data
 store, and the existing local notebook/CLIs remain retrospective demonstrations.
 The notebook's graded cloud path will need to initiate cloud operations rather
 than perform their data processing itself. Operational approval remains unfinished;
@@ -126,7 +126,7 @@ immutable replay: one fit, two training and four inference invocations, with
 zero CFBD requests or Athena queries. All nine model artifacts were verified;
 59 saved predictions matched the training sample. This is a bounded execution,
 not an operational forecasting or scheduling system. See the
-[verification summary](cloud-modeling-verification.md) for actual metrics and limits.
+[verification summary](archive/verification/cloud-modeling-verification.md) for actual metrics and limits.
 Ingestion and recovery-only preparation are unchanged. See the
 [modeling runbook](cloud-modeling-runbook.md) for exact scope and limitations.
 
@@ -150,7 +150,7 @@ predecessors were preserved. The bounded verification used seven executions and
 and zero fits. Week 12 replay produced 59 retrospective predictions, cutoff
 equality produced zero, and fresh Week 13 produced 53. Completed replay preserved
 bytes/metadata without repeating external work. See the
-[verification summary](weekly-cloud-verification.md) for evidence and limits;
+[verification summary](archive/verification/weekly-cloud-verification.md) for evidence and limits;
 operational publication remains withheld and the schedule remains disabled.
 
 The fixed 2026 Week 5 demonstration is historical as of October 2026. September
@@ -196,7 +196,7 @@ snapshots and predecessors remained unchanged. Later-outcome performance is
 pending: all 53 labels are unavailable, with no measured rolling metrics or
 operational approval. The invocation allowance is exhausted.
 See the [contract](monitoring-contract.md), [runbook](cloud-monitoring-runbook.md)
-and [verification summary](cloud-monitoring-verification.md).
+and [verification summary](archive/verification/cloud-monitoring-verification.md).
 
 In-season features, weather inputs, operational approval and further automation
 remain future work. See the
@@ -244,5 +244,5 @@ weekly replay preserved artifacts without refetching or rescoring. The
 [actual record](sportsbook-verification.md) documents exhausted limits, incomplete
 market coverage and unchanged explanation/predecessors. The
 [contract](stakeholder-insights-contract.md) and
-[verification record](cloud-stakeholder-verification.md) distinguish implementation
+[verification record](archive/verification/cloud-stakeholder-verification.md) distinguish implementation
 from external evidence. All retrospective flags and withheld publication persist.

@@ -8,10 +8,10 @@ Sources:
 
 - [PDF review text](final-documentation-review.md)
 - [Longer unfinished working source](final-documentation-draft.md)
-- [Renderer](../bin/build_review_pdf.py), [review dependencies](review-requirements.txt)
+- [Renderer](../../../bin/build_review_pdf.py), [review dependencies](../verification/review-requirements.txt)
 - [Actual inline omissions and compatibility plan](inline-docstring-review.md)
-- [Monitoring review packet](monitoring-review-packet.md)
-- [Monitoring HTML candidate](monitoring-review.html) and [publication proposal](monitoring-publication-review.md)
+- [Monitoring review packet](../verification/monitoring-review-packet.md)
+- [Monitoring HTML candidate](../verification/monitoring-review.html) and [publication proposal](../../monitoring-publication-review.md)
 
 Use an isolated tooling environment rather than modifying the working application
 environment. ReportLab 4.4.9 was already available in the bundled tooling runtime

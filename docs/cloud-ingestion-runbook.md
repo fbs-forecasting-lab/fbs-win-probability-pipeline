@@ -12,7 +12,7 @@ to reproduce this report; an additional invocation requires its own authorized
 scope. No acceptance result below applies to Athena, training or inference.
 
 For the concise public record, see the
-[sanitized verification summary](cloud-ingestion-verification.md).
+[sanitized verification summary](archive/verification/cloud-ingestion-verification.md).
 
 ## Request and identity
 

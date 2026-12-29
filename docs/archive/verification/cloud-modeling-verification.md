@@ -142,4 +142,4 @@ The 59 predictions describe a saved Week 12 snapshot, not an operational forecas
 the hypothetical output remains hypothetical. This verifies the bounded private
 training/evaluation/inference slice, not scheduling, monitoring, a public service
 or a complete operational forecasting system. Further workloads require their own
-authorization. See the [runbook](cloud-modeling-runbook.md).
+authorization. See the [runbook](../../cloud-modeling-runbook.md).

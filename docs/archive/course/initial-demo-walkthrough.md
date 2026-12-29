@@ -329,7 +329,7 @@ For the hypothetical vector:
   `uploaded` and passed byte readback, and completion markers were written last.
   All four Block Public Access flags were enabled. No IAM, bucket policy, or
   security setting was changed. See
-  [data/README.md](../data/README.md#s3-demo-storage-explicit-transfers) for keys,
+  [data/README.md](../../../data/README.md#s3-demo-storage-explicit-transfers) for keys,
   permissions, and the byte-level comparison.
 - **September 24, Week 5 rehearsal:** `week_refresh` uploaded one new raw pair
   under `initial-demo/raw/cfbd/games/season=2026/` and the six files of dataset

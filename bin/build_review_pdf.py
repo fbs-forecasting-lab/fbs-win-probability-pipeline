@@ -1,6 +1,6 @@
 """Render the documentation review source offline; never run pipeline workloads.
 
-Requires reportlab (see docs/review-requirements.txt). Output must be a new PDF
+Requires reportlab (see docs/archive/verification/review-requirements.txt). Output must be a new PDF
 inside an ignored data/processed directory. Existing evidence is never replaced.
 """
 import argparse
@@ -114,7 +114,7 @@ def build(source, output):
 def main():
     """Render only documentation; source and application environments stay untouched."""
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source',type=Path,default=ROOT/'docs/final-documentation-review.md')
+    parser.add_argument('--source',type=Path,default=ROOT/'docs/archive/course/final-documentation-review.md')
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     print(build(args.source,args.output))

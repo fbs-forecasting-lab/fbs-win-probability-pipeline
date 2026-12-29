@@ -33,7 +33,7 @@ preparation requires deliberate reviewed reconfiguration, not another invocation
 These adapters preserve the local functions below. See the
 [modeling runbook](cloud-modeling-runbook.md) for IAM, runtime/package evidence,
 replay/recovery and the completed bounded cloud smoke test. The
-[verification summary](cloud-modeling-verification.md) records actual AWS results
+[verification summary](archive/verification/cloud-modeling-verification.md) records actual AWS results
 separately from synthetic/local tests. The deployment-only
 `deployment_preflight.inspect_private_bucket` helper checks owner-scoped bucket
 metadata, encryption, four access blocks and real policy status/absence; it is
@@ -46,7 +46,7 @@ technical rows; `cloud_weekly.scoring_reference` guards ingestion ownership;
 `prepare_week` reuses normalization/building; `score_week` verifies/reloads the
 original model for distinct scoring input; `advance`/`handler` publish and verify
 durable stages. It does not change existing training, recovery or saved-sample
-functions. The [verification summary](weekly-cloud-verification.md) records the
+functions. The [verification summary](archive/verification/weekly-cloud-verification.md) records the
 bounded cloud results, scoped listing recovery and remaining withheld approval.
 
 For a first pass through the model and its call sequence, start with the
@@ -68,7 +68,7 @@ inputs, outputs, and failure conditions.
 
 See the [monitoring contract](monitoring-contract.md),
 [runbook](cloud-monitoring-runbook.md) and
-[verification summary](cloud-monitoring-verification.md). Seven monitor and four
+[verification summary](archive/verification/cloud-monitoring-verification.md). Seven monitor and four
 review invocations verified both handlers in AWS Linux, including immutable
 replay, historical application-failure detection, simulated review and the
 expected error alarm. The first report was not repeated. Functions are at
@@ -234,7 +234,7 @@ counts as dated observations rather than guarantees for a fresh request.
 
 Requests, durable states, interruption limits, permissions and command references
 are in the [cloud ingestion runbook](cloud-ingestion-runbook.md). The
-[sanitized verification summary](cloud-ingestion-verification.md) records the
+[sanitized verification summary](archive/verification/cloud-ingestion-verification.md) records the
 November 20 AWS Linux capture, replay and conflict checks.
 Athena, cloud training/inference, scheduling and monitoring are not implemented
 by these functions.
@@ -258,7 +258,7 @@ credit consumed and outcomes pending; see the [record](sportsbook-verification.m
 Access is now scoped to one secret, with no recurring execution approval. Offline tests and
 template/IAM checks cover the remaining implementation. The
 [contract](stakeholder-insights-contract.md), [runbook](cloud-stakeholder-runbook.md)
-and [verification record](cloud-stakeholder-verification.md) state the access,
+and [verification record](archive/verification/cloud-stakeholder-verification.md) state the access,
 timing, replay and publication limits.
 
 | Implemented function | Inputs → outputs | Important validation / failure conditions |
@@ -280,7 +280,7 @@ timing, replay and publication limits.
 ## Managed-training candidate and native trust bridge
 
 These are prepared/tested locally, not deployed. See
-[PM-09A evidence and gates](managed-training-readiness.md).
+[PM-09A evidence and gates](archive/verification/managed-training-readiness.md).
 
 - `managed_contract.TrainingSpec`, `build_training_request`, policy builders and
   `validate_request` pin the six-file File channel, image, single CPU job and

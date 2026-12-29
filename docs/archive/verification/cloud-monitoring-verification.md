@@ -310,7 +310,7 @@ remains unknown; all retrospective/unapproved flags remain unchanged.
 
 ## Bounded acceptance and remaining gaps
 
-The [proposal/runbook](cloud-monitoring-runbook.md) bounded the deployment to 14
+The [proposal/runbook](../../cloud-monitoring-runbook.md) bounded the deployment to 14
 resources and eleven synchronous invocations. All those bounded checks completed:
 saved-data reporting, replay preservation, historical application-failure detection,
 simulated review and the expected error metric/alarm. No invocation allowance

@@ -2,7 +2,7 @@
 
 **Deployed and verified in AWS on November 20, 2026; operational publication withheld.**
 Read the [request/evidence contract](weekly-cloud-contract.md) and
-[verification summary](weekly-cloud-verification.md) before deployment review.
+[verification summary](archive/verification/weekly-cloud-verification.md) before deployment review.
 
 ## Preserved restrictions and new interface
 
@@ -189,7 +189,7 @@ work. Fresh precheck and retrieval were 22:15:17.181688Z and 22:15:28.666663Z on
 November 20, before the unchanged 23:59 cutoff.
 
 The worker remains Active with concurrency one and the schedule DISABLED. See
-the [verification summary](weekly-cloud-verification.md) for all actual counts,
+the [verification summary](archive/verification/weekly-cloud-verification.md) for all actual counts,
 exclusion reasons, runtime/memory and remaining operational limitations.
 
 ## Failure and recovery

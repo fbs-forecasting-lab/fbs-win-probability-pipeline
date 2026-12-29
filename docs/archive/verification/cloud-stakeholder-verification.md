@@ -7,11 +7,11 @@ Implementation starts from verified monitoring commit
 `feature/benchmarking-and-explanations`. **PM-07A deployed the eight-resource
 candidate and verified a genuine Bedrock explanation plus replay/refusals.**
 Market capture/comparison was subsequently verified by PM-07C on five aligned
-games; see the [separate dated record](sportsbook-verification.md). Its secret is
+games; see the [separate dated record](../../sportsbook-verification.md). Its secret is
 now configured, but outcomes and ongoing/public operation remain unverified.
 Existing PM-02 through PM-06 results remain predecessor evidence. See the
-[contract](stakeholder-insights-contract.md) and
-[runbook](cloud-stakeholder-runbook.md).
+[contract](../../stakeholder-insights-contract.md) and
+[runbook](../../cloud-stakeholder-runbook.md).
 
 ## PM-07A cloud verification (November 20, 2026, Eastern time)
 
@@ -167,7 +167,7 @@ runtime success, future service availability or zero credit consumption.
 The market gaps listed below describe Phase A. PM-07C subsequently verified one
 genuine current-odds request, five aligned games and all three replays under a
 new common cutoff. No outcome metrics were measured. Current coverage/access
-limits are recorded [separately](sportsbook-verification.md); PM-07A itself was
+limits are recorded [separately](../../sportsbook-verification.md); PM-07A itself was
 not repeated or changed.
 
 | Integration | Established now | Still required |

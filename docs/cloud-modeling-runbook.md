@@ -4,7 +4,7 @@
 The verified ingestion and recovery-only preparation deployments are unchanged.
 No real project dataset was trained or scored on the controlling computer.
 Local model tests use fictional synthetic fixtures only.
-The [verification summary](cloud-modeling-verification.md) separates local checks
+The [verification summary](archive/verification/cloud-modeling-verification.md) separates local checks
 from the completed bounded cloud smoke test and remaining operational limitations.
 
 ## Architecture and trust boundary
@@ -251,7 +251,7 @@ Six focused tests and the full 239-test offline suite passed. This deployment-on
 helper is outside the reviewed Lambda ZIP and does not change its implementation
 hash. Private controller configuration and detailed execution evidence remain ignored.
 
-See the [verification summary](cloud-modeling-verification.md) for the newly
+See the [verification summary](archive/verification/cloud-modeling-verification.md) for the newly
 measured evaluation, calibration, interpretation and probability results. No
 personal-payment activation, upgrade, purchase, subscription or Organizations
 enrollment occurred; the preflight confirmed the existing active Free plan with

@@ -48,7 +48,7 @@ source bindings remain in ignored `data/processed/pm11-publication-20261121T1638
 ## Historical PM-10 preparation (superseded by the authorized PM-11 result above)
 
 **The following records the pre-publication proposal and its original content hash.**
-The review source is [monitoring-review.html](monitoring-review.html). It is a
+The review source is [monitoring-review.html](archive/verification/monitoring-review.html). It is a
 presentation-only candidate based on the previously sanitized saved view. The
 original PM-08 HTML/source binding is preserved unchanged; no producer renderer,
 raw report, inference result or operational status was modified.

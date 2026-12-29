@@ -18,7 +18,7 @@ request investigation, not automatic retraining or model replacement. Human
 review records confer no forecast approval; historical availability stays unknown
 and every unapproved flag remains false. See the
 [monitoring contract](monitoring-contract.md) and
-[verification summary](cloud-monitoring-verification.md) for actual cloud evidence
+[verification summary](archive/verification/cloud-monitoring-verification.md) for actual cloud evidence
 and remaining performance/delivery limitations. Existing model settings and predecessor sources are
 unchanged.
 
@@ -60,7 +60,7 @@ Saved-sample inference used 1,955.57 ms plus 6,916.07 ms initialization, with
 measurements do not establish load capacity. Coefficients describe conditional
 associations, not causal effects. Availability/approval flags remain
 retrospective/false; no historical publication time or operational forecast
-approval was established. See the [verification summary](cloud-modeling-verification.md)
+approval was established. See the [verification summary](archive/verification/cloud-modeling-verification.md)
 and [cloud modeling runbook](cloud-modeling-runbook.md).
 
 This local Initial Demo baseline estimates the probability that the designated
@@ -84,7 +84,7 @@ cutoff equality, and 53 from the distinct fresh Week 13 input without retraining
 Original model artifacts and train/holdout/aggregate hashes remained unchanged.
 These are scoring results, not new training/evaluation metrics or operational
 approval. See the [weekly contract](weekly-cloud-contract.md) and
-[verification summary](weekly-cloud-verification.md).
+[verification summary](archive/verification/weekly-cloud-verification.md).
 
 The input is `data/processed/demo-features-v1/`, dataset ID
 `8ecf7cf50b5f4ae68bde2ad902370b7528d327ed0919b5fed7a1211447c7e5c5`.
@@ -320,4 +320,4 @@ of prediction rows aligned; outcomes remain pending, so this is not evidence of
 market outperformance or forecasting approval. The original holdout metrics,
 predictors and model are unchanged. See the [sportsbook record](sportsbook-verification.md),
 [contract](stakeholder-insights-contract.md) and
-[verification record](cloud-stakeholder-verification.md).
+[verification record](archive/verification/cloud-stakeholder-verification.md).

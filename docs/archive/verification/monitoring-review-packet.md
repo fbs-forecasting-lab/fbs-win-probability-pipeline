@@ -12,7 +12,7 @@ The preserved original completion pins the report hash; saved replay returns the
 same completion and report bytes. PM-10 locally rechecked those bindings without
 calling AWS. Private paths, identifiers and detailed hash/receipt records remain
 ignored. The [historical verification summary](cloud-monitoring-verification.md)
-records cloud execution and replay; the [monitoring contract](monitoring-contract.md)
+records cloud execution and replay; the [monitoring contract](../../monitoring-contract.md)
 explains policy. Model and source values were not recomputed or refreshed.
 
 The batch had **65 raw games, 55 retained, 10 quarantined, zero normalization

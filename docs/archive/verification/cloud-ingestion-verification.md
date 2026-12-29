@@ -66,6 +66,6 @@ publication time or operational forecast eligibility.
 Athena transformation, cloud model training/inference, automatic scheduling,
 drift/performance monitoring and alerts remain unfinished. This result verifies
 only ingestion, durable run identity, integrity and replay/conflict behavior.
-See the [architecture](architecture.md) and
-[deployment/recovery runbook](cloud-ingestion-runbook.md). Repeating live capture
+See the [architecture](../../architecture.md) and
+[deployment/recovery runbook](../../cloud-ingestion-runbook.md). Repeating live capture
 or changing infrastructure requires explicit authorization.

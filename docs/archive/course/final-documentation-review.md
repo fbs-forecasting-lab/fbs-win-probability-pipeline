@@ -16,7 +16,7 @@ monitoring and bounded explanation/market comparison have historical AWS evidenc
 **New measured training:** PM-13B's original SageMaker job completed in AWS Linux
 with 2,194 training / 740 holdout / 59 saved prediction rows and 53 training/billable
 seconds. Actual holdout metrics match historical Lambda values; calibration and
-seven payloads were checked. [Verification](managed-training-verification.md)
+seven payloads were checked. [Verification](../../managed-training-verification.md)
 records independent Lambda reload and exact equality of all 59 saved rows. The missing training log limits independent corroboration of the exact fit count.
 Schedules/delivery remain disabled. The [public saved monitoring
 demonstration](https://fbs-forecasting-lab.github.io/fbs-win-probability-pipeline/public-monitoring/)
@@ -60,12 +60,12 @@ No betting-profit, prospective-performance or market-outperformance claim is mad
 
 [README and repository](https://github.com/fbs-forecasting-lab/fbs-win-probability-pipeline),
 [requirement checklist](final-readiness.md),
-[architecture](architecture.md), [full function guide](major-functions.md).
+[architecture](../../architecture.md), [full function guide](../../major-functions.md).
 
 :::pagebreak
 # Classes and major helpers
 
-Every implemented class is named below. The [class reference](class-reference.md)
+Every implemented class is named below. The [class reference](../../class-reference.md)
 provides source locations and existing docstrings. Typed failures stop dependent
 work rather than permit silent data repair or token replacement.
 
@@ -124,7 +124,7 @@ model downloaded from an arbitrary source. Inspect existing JSON without a fit:
 
 ## 2. Distinguish the real cloud path
 
-Follow the saved [managed verification record](managed-training-verification.md).
+Follow the saved [managed verification record](../../managed-training-verification.md).
 The preparation function normalized private S3 captures and verified Athena output
 against Python. SageMaker read the verified dataset and fitted only the training
 split. Its seven model artifacts were bound to the job, image, archive and receipt.
@@ -133,8 +133,8 @@ CSV matched the training sample byte-for-byte. On a separate hypothetical input,
 home and away probabilities were 0.662422 and 0.337578. An incorrect receipt pin
 was rejected before loading. These checks require no new workload to review.
 
-[Cloud modeling runbook](cloud-modeling-runbook.md) and
-[managed-job gates](managed-training-readiness.md) supply detailed contracts.
+[Cloud modeling runbook](../../cloud-modeling-runbook.md) and
+[managed-job gates](../verification/managed-training-readiness.md) supply detailed contracts.
 Old workload allowances are exhausted; examples are instructions, not permission.
 The API/S3 notebook remains a historical optional workflow. Its history comes
 from S3; the `week_refresh` CLI defaults to locally discovered history manifests.
@@ -180,7 +180,7 @@ The following is the complete repository license, without omitted clauses.
 
 The following first paragraphs are extracted from source by the offline renderer,
 not proposed interfaces. Longer contracts and missing-inline-docstring dispositions
-remain in the [class guide](class-reference.md) and
+remain in the [class guide](../../class-reference.md) and
 [docstring review](inline-docstring-review.md).
 
 :::docstring src/models/baseline.py load_dataset
@@ -193,7 +193,7 @@ remain in the [class guide](class-reference.md) and
 The actual Final Documentation instructions require a PDF, short README,
 classes/major helpers with docstrings, tutorials and full license; this draft
 keeps the two-page core and appends required detail. The source audit is in
-[research references](research-references.md): South & Egros (2020),
+[research references](../../research-references.md): South & Egros (2020),
 Coleman (2025), Gneiting & Raftery (2007), Kapoor & Narayanan (2023; final-text
 access limited) and Pedregosa et al. (2011). Bibliography balance, final layout,
 exact-fit corroboration, genuine review,

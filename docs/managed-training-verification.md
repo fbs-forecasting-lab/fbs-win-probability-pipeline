@@ -13,7 +13,7 @@ The corrected consumer image ran in a separate private Lambda using the existing
 The bridge finished active with reserved concurrency one. Both original archives, six input hashes, protected model object metadata and original producer image were verified after the calls. There were zero training submissions, fits, provider requests, Athena queries or predecessor invocations in recovery. The account preflight showed FREE/ACTIVE with $119.953146 estimated eligible credits. The saved sample remains retrospective with operational approval withheld. The original training log stream is still absent, limiting independent fit-count verification.
 
 
-**PM-13C update:** [Inference-only recovery preparation](managed-inference-recovery.md) now passes native timestamp-archive verification locally. The original training is complete; a separate consumer image and unpublished candidate receipt are pinned. Cloud inference and independent fit-count corroboration remain unverified. Earlier sections below preserve dated evidence.
+**PM-13C update:** [Inference-only recovery preparation](archive/verification/managed-inference-recovery.md) now passes native timestamp-archive verification locally. The original training is complete; a separate consumer image and unpublished candidate receipt are pinned. Cloud inference and independent fit-count corroboration remain unverified. Earlier sections below preserve dated evidence.
 
 ## November 22, 2026: job completed; native verification remains incomplete
 

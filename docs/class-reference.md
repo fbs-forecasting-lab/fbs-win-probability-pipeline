@@ -30,9 +30,9 @@ The additional PM-09A `managed_contract.TrainingSpec` dataclass pins account,
 region-bound role/image, dataset/report, job and output identities. Its
 `__post_init__` rejects invalid/wildcard paths and identities; no resource is
 created. This is a local execution-contract class, not a deployed producer.
-See [managed-training readiness](managed-training-readiness.md).
+See [managed-training readiness](archive/verification/managed-training-readiness.md).
 
-PM-10 records all remaining inline omissions in [inline-docstring-review.md](inline-docstring-review.md): four classes and 127 module-level functions/class methods. Source bindings are preserved; this inventory is not a producer patch.
+PM-10 records all remaining inline omissions in [inline-docstring-review.md](archive/course/inline-docstring-review.md): four classes and 127 module-level functions/class methods. Source bindings are preserved; this inventory is not a producer patch.
 
 ## Existing function docstring excerpts
 
