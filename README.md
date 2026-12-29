@@ -1,168 +1,128 @@
 # FBS Win Probability Pipeline
 
-A UNC Charlotte DTSC 3601/3602 project by the FBS Forecasting Lab team.
+A serverless AWS pipeline that forecasts college football games. It collects game data, estimates each home team's chance of winning, saves the forecast before kickoff, and then grades itself against the final score.
 
-- Hampton Abbott
-- Dharm Patel
-- Josh Livengood
-- Sarah Asianut Okwalinga
+It has run on a schedule since November 30, 2026, and is set to continue through the national championship on January 25, 2027.
 
-The project estimates the probability that the designated home team wins an
-FBS college-football game.
+**Built with:** Python · scikit-learn · AWS Lambda, Step Functions, EventBridge Scheduler, S3, SageMaker Model Registry, API Gateway, SNS, CloudWatch and CloudFormation
 
-Implemented: versioned game snapshots, SHA-256 integrity checks, normalization,
-prior-season features, chronological dataset splits, logistic regression,
-holdout evaluation against a constant home-win-rate baseline, saved-model
-prediction, and explicit private-S3 transfers. The notebook and command-line
-workflows reuse the same functions. Bounded AWS executions have also verified
-cloud ingestion, preparation, modeling, weekly orchestration and private
-monitoring; schedules, delivery and operational publication remain disabled.
+## At a glance
 
-This is a **retrospective demonstration, not an approved live forecast**.
-Historical publication times have not been verified. In-season features remain
-planned. The [stakeholder explanation adapter](docs/stakeholder-insights-contract.md)
-has passed a bounded genuine Bedrock call, replay and refusal checks in AWS.
-The [sportsbook adapter](docs/sportsbook-verification.md) has also passed one
-genuine capture, a cutoff-aligned five-game probability comparison and replay.
-Coverage is limited and outcomes remain pending; no outperformance is claimed.
-See the
-[verification record](docs/cloud-stakeholder-verification.md) for the exact limits.
+- **Runs on its own.** Forecasts run on a schedule, and results are collected and scored every day.
+- **Forecasts are locked in early.** Each one is stored before kickoff, and its files are checked against recorded SHA-256 hashes.
+- **A person stays in charge.** Scheduled runs use only a model version approved in SageMaker Model Registry. Drift and performance alerts are emailed for review, and the model never retrains itself.
+- **Results are public, good or bad.** A read-only API serves the saved forecasts and scores next to a simple baseline.
+- **Tested offline.** More than 650 tests run without AWS credentials or a network connection.
 
-## Install
+## Results
 
-Use **Python 3.14.x**. Direct dependencies are NumPy, pandas, SciPy,
-scikit-learn, matplotlib, Jupyter, requests, python-dotenv, and boto3; exact
-versions are in [requirements.txt](requirements.txt). The offline example uses
-the same environment as the project. Installing packages requires internet
-access; running the example does not.
+The baseline gives every game the same home-win probability, taken from the training seasons, so it always picks the home team. Brier score and log loss measure how good the probabilities are, and lower is better.
 
-From a terminal on macOS/Linux:
+**Holdout test:** trained on 2,194 games from 2022–2024, then tested on 740 games from 2025 that the model had never seen.
+
+| | Model | Baseline |
+| --- | ---: | ---: |
+| Accuracy | **66.5%** | 59.2% |
+| Brier score | **0.211** | 0.242 |
+| Log loss | **0.610** | 0.676 |
+
+**Live 2026 forecasts:** 97 games scored from Week 13 through December 28, 2026.
+
+| | Model | Baseline |
+| --- | ---: | ---: |
+| Accuracy | **59.8%** | 56.7% |
+| Brier score | **0.237** | 0.246 |
+| Log loss | **0.666** | 0.685 |
+
+The live lead comes from Week 13. In the 31 games scored since then, the baseline picked 19 winners and the model picked 15. That is a small sample, but it fits a known limit: the model relies on last season's results and doesn't learn from the current one.
+
+## How it works
+
+```mermaid
+flowchart LR
+    S1["Forecast schedule<br/>EventBridge Scheduler"] --> P["Planner<br/>Lambda"]
+    R["Approved model version<br/>SageMaker Model Registry"] --> P
+    P --> W["Forecast run<br/>Step Functions + Lambda"]
+    C["College Football Data API"] --> I["Ingestion<br/>Lambda"]
+    W --> I
+    I --> D[("Private S3 bucket<br/>data, forecasts, results")]
+    W --> D
+    W --> M["Drift and quality checks<br/>Lambda"]
+    S2["Daily schedule<br/>EventBridge Scheduler"] --> G["Results and scoring<br/>Lambda"]
+    G --> I
+    G --> D
+    M --> E["Email alerts<br/>SNS"]
+    G --> E
+    D --> A["Read-only API<br/>API Gateway + Lambda"]
+```
+
+1. **Plan.** A schedule starts the planner, which stops unless exactly one model version is approved.
+2. **Collect.** The pipeline fetches the week's games and stores the original response with its hash.
+3. **Forecast.** It builds the features, scores the eligible games and saves the forecasts before they kick off.
+4. **Check.** Each run is checked for data quality and drift. Alerts go to a person by email.
+5. **Grade.** A daily job collects final scores and compares every forecast with the baseline.
+6. **Share.** The API serves the saved results. It never runs the model on request.
+
+More detail: [weekly pipeline runbook](docs/weekly-cloud-runbook.md) · [public API](docs/public-api.md) · [monitoring](docs/monitoring-contract.md)
+
+## The model
+
+It's a logistic regression with three inputs, kept simple on purpose so the work could focus on a reliable pipeline:
+
+| Input | Meaning |
+| --- | --- |
+| Win percentage difference | Home team minus away team, last season |
+| Scoring margin difference | Home team minus away team, average points per game last season |
+| Home field | 1 for a home game, 0 at a neutral site |
+
+A SageMaker training job independently reproduced the model. See the [model card](docs/model-card.md) and [data dictionary](docs/data-dictionary.md).
+
+## Limits
+
+- **It's a demonstration.** Don't use it for betting or other real decisions.
+- **It doesn't see this season.** Injuries, transfers, coaching changes and current form aren't in the model.
+- **Some games are skipped.** A team without results from last season can't be forecast.
+- **Historical timing can't be proven.** Live forecasts are stored before kickoff, but there is no record of when each past data point was first published. The code labels the training data as retrospective for that reason. See the [data leakage policy](docs/data-leakage-policy.md).
+
+## Try it
+
+You need **Python 3.14**. The example uses fictional teams and scores, so it needs no API key, AWS account or download beyond the packages.
 
 ```bash
 git clone https://github.com/fbs-forecasting-lab/fbs-win-probability-pipeline.git
 cd fbs-win-probability-pipeline
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-```
-
-On Windows, create the environment with `py -3.14 -m venv .venv` and replace
-`.venv/bin/python` with `.venv\Scripts\python.exe` in the commands below.
-
-## Offline quickstart: entirely synthetic data
-
-Run from the repository root. No `.env`, API key, AWS configuration, private
-archive, or downloaded dataset is needed:
-
-```bash
 .venv/bin/python -B bin/synthetic_demo.py --run-dir data/processed/synthetic-demo --allow-retrospective-demo
 ```
 
-The [example](bin/synthetic_demo.py) creates **36 deterministic fictional games**
-for four fictional teams. Six 2021 games supply the first prior-season features;
-2022–2024 provide **18 training rows**, 2025 provides **6 holdout rows**, and
-2026 provides **6 saved prediction rows**. All teams, scores, dates, and metrics
-in this example are synthetic. They measure pipeline behavior, not football
-forecasting skill. The manifest's CFBD source/endpoint/HTTP fields simulate the
-existing input schema; they are not evidence of a network request. Every source
-carries a synthetic notice that is retained in downstream provenance.
+It builds the features, trains and tests the model, and prints a summary in a few seconds. Existing results are never overwritten, so use a new folder name, such as `synthetic-demo-2`, to run it again.
 
-The command normalizes snapshots, builds features, trains and evaluates the
-existing model, reloads it, and predicts the saved sample and a hypothetical
-vector. It prints a labeled JSON summary with split counts, synthetic Brier
-score/log loss/accuracy for both models, and complementary home/away
-probabilities. Exact numerical results can depend on library versions.
+Run the tests:
 
-Generated outputs stay beneath the ignored `data/processed/synthetic-demo/`:
+```bash
+.venv/bin/python -B -m unittest discover -s tests
+```
 
-| Path | Contents |
+On Windows, create the environment with `py -3.14 -m venv .venv` and use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
+
+## Find your way around
+
+| Folder | What's inside |
 | --- | --- |
-| `SYNTHETIC.txt`, `synthetic_summary.json` | Synthetic-data notice and run summary |
-| `raw/season=YYYY/` | Six fictional games and a hash-verified manifest per season |
-| `normalized/<snapshot_id>/` | `games.csv`, `exclusions.json`, `quality_report.json` |
-| `dataset/` | `train.csv`, `holdout.csv`, `prediction.csv`, `team_season_aggregates.csv`, `exclusions.json`, `dataset_report.json` |
-| `model/` | `model.joblib`, `model_metadata.json`, `evaluation.json`, `calibration.json`, `holdout_predictions.csv`, `sample_predictions.csv`, `exclusions.json` |
-| `predictions/` | `predictions.csv`, `prediction_report.json`, `exclusions.json` |
+| [`src/`](src) | Ingestion, features, model, evaluation and the cloud pipeline |
+| [`infra/`](infra) | CloudFormation templates for each part of the AWS setup |
+| [`tests/`](tests) | Offline tests with made-up data and simulated AWS services |
+| [`bin/`](bin/README.md) | The example above and the deployment packaging scripts |
+| [`docs/`](docs) | Design, runbooks, model card and verification records |
+| [`notebooks/`](notebooks/README.md) | Demonstration notebooks |
 
-**Rerunning with the same directory fails without overwriting it.** Choose a new
-name beneath `data/processed/`, such as `synthetic-demo-2`, for another run. A
-failed partial run is also preserved. No cleanup or deletion is required.
+## Team
 
-## Tests
+This began as a four-person project for DTSC 3601/3602 at UNC Charlotte, by **Hampton Abbott, Dharm Patel, Josh Livengood and Sarah Asianut Okwalinga**. Hampton led the software development and continues to maintain the project.
 
-```bash
-.venv/bin/python -B -m unittest discover -s tests -v
-```
+Questions are welcome. You can reach Hampton through [hamptonabbott.com](https://hamptonabbott.com).
 
-Tests use synthetic fixtures and fake services, block network calls, and check
-integrity, chronology, refusals, model loading, prediction, and output rendering.
-The example tests also check deterministic datasets, finite complementary
-probabilities, and preservation of prior output bytes and modification times.
+## License and data
 
-## Optional authenticated API/S3 demonstration
-
-The [Initial Demo notebook](notebooks/initial_demo.ipynb) and
-[walkthrough](docs/initial-demo-walkthrough.md) preserve the real API/S3 workflow.
-They require separately configured CFBD access and private-bucket AWS access;
-keep credentials and `.env` off screen and out of Git. No raw CFBD responses or
-private datasets are included; documentation retains selected historical results.
-
-```bash
-.venv/bin/jupyter lab notebooks/initial_demo.ipynb
-```
-
-The notebook reads its 2021–2025 history from S3. The `week_refresh` CLI defaults
-to local history manifests discovered from a local reference dataset report;
-see [major functions](docs/major-functions.md) and
-[teammate setup](docs/teammate-setup.md). `s3_demo` downloads and verifies a dataset,
-then trains and predicts locally; S3 neither trains nor hosts the model.
-
-**2026 Week 5 is now a historical sample.** September 24 rehearsal counts and
-metrics describe that saved snapshot, not today's schedule. Fetching the same
-week again may return completed games or corrected kickoff times, changing
-eligibility, counts, dataset identity, and results. It does not recreate the
-September snapshot. Use an existing saved dataset to reproduce that evidence;
-this repository does not automatically roll forward to a new forecast week.
-
-## Design, limitations, and navigation
-
-The [final-readiness checklist](docs/final-readiness.md) distinguishes course
-requirements, project commitments and remaining release gaps. The
-[release proposal](docs/release-proposal.md), [unfinished documentation source](docs/final-documentation-draft.md)
-and [class/docstring reference](docs/class-reference.md) are review material,
-not proof of final submission or deployed SageMaker training. Cloud PM-02–PM-08
-work remains on the feature release candidate until approved integration into main.
-
-The three predictors are prior-season home-minus-away win percentage,
-prior-season home-minus-away average scoring margin, and home-field status.
-Target-game final scores are labels only, never predictor inputs. The scaler and logistic
-regression fit only 2022–2024; 2025 is held out. Missing prior histories exclude
-matchups, and unknown kickoff times are set aside. The fixed seasons and simple
-features are deliberate demo constraints.
-
-All runs retain `dataset_mode=retrospective_demo`,
-`historical_availability_verified=false`,
-`approved_for_point_in_time_forecasting=false`, and
-`approved_for_predictor_use=false`. `--allow-retrospective-demo` explicitly
-acknowledges those limits. Load only trusted locally generated model artifacts:
-`joblib` deserialization can execute code, and a hash alone does not establish
-who created a file.
-
-- [Runnable examples](bin/README.md)
-- [Architecture](docs/architecture.md) and [major-function guide](docs/major-functions.md)
-- [Data dictionary](docs/data-dictionary.md) and [leakage policy](docs/data-leakage-policy.md)
-- [Model card](docs/model-card.md) and [storage guidance](data/README.md)
-- [Week 13 results](docs/week13-results.md)
-- [Weekly cloud demo notebook](notebooks/demo/weekly_cloud_demo.ipynb): starts and watches one live Week 14 run in AWS (see the [runbook](docs/weekly-cloud-runbook.md#demo-notebook))
-- `src/`: ingestion, features, models, evaluation and orchestration; private cloud monitoring lives in `src/pipeline/`
-- `tests/`: offline verification; `notebooks/`: the real demonstration
-
-## License and contact
-
-Original project code and documentation are available under the [MIT License](LICENSE).
-Copyright is credited to Hampton Abbott and the FBS Forecasting Lab project
-contributors. This grant does **not** license third-party data, API responses,
-restricted course/reference material, or dependencies, which retain their own
-terms. Obtain data through authorized access; do not redistribute CFBD data.
-The offline example generates fictional data locally.
-
-Contact: **Hampton Abbott**, [habbott1@charlotte.edu](mailto:habbott1@charlotte.edu).
+The code and documentation are available under the [MIT License](LICENSE). Game data comes from [CollegeFootballData.com](https://collegefootballdata.com) and isn't included here or covered by that license.

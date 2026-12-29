@@ -4,7 +4,7 @@ This guide follows the implemented code from data to a home-team win probability
 Start with the offline example: it runs the same normalization, feature, training,
 and prediction functions as the authenticated demonstration without requiring
 API keys, AWS access, or private datasets. The command is in the root
-[README](../README.md#offline-quickstart-entirely-synthetic-data).
+[README](../README.md#try-it).
 
 ## A useful reading order
 
