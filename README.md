@@ -9,8 +9,8 @@ It has run on a schedule since November 30, 2026, and is set to continue through
 ## At a glance
 
 - **Runs on its own.** Forecasts run on a schedule, and results are collected and scored every day.
-- **Forecasts are locked in early.** Each one is stored before kickoff, and its files are checked against recorded SHA-256 hashes.
-- **A person stays in charge.** Scheduled runs use only a model version approved in SageMaker Model Registry. Drift and performance alerts are emailed for review, and the model never retrains itself.
+- **Forecasts are locked in early.** Only forecasts stored before kickoff are scored, and their files are checked against recorded SHA-256 hashes.
+- **A person stays in charge.** Scheduled runs use only a model version approved in SageMaker Model Registry. New drift and performance alerts are emailed for review, and the model never retrains itself.
 - **Results are public, good or bad.** A read-only API serves the saved forecasts and scores next to a simple baseline.
 - **Tested offline.** More than 650 tests run without AWS credentials or a network connection.
 
@@ -26,7 +26,7 @@ The baseline gives every game the same home-win probability, taken from the trai
 | Brier score | **0.211** | 0.242 |
 | Log loss | **0.610** | 0.676 |
 
-**Live 2026 forecasts:** 97 games scored from Week 13 through December 28, 2026.
+**Live 2026 forecasts:** 97 games scored from Week 13 through December 28, 2026, taken from the project's public API.
 
 | | Model | Baseline |
 | --- | ---: | ---: |
@@ -35,6 +35,8 @@ The baseline gives every game the same home-win probability, taken from the trai
 | Log loss | **0.666** | 0.685 |
 
 The live lead comes from Week 13. In the 31 games scored since then, the baseline picked 19 winners and the model picked 15. That is a small sample, but it fits a known limit: the model relies on last season's results and doesn't learn from the current one.
+
+The Week 13 numbers use each game's latest forecast stored before kickoff. A stricter test, with its rules set before the games were played, is in the [Week 13 results](docs/week13-results.md).
 
 ## How it works
 
@@ -75,14 +77,14 @@ It's a logistic regression with three inputs, kept simple on purpose so the work
 | Scoring margin difference | Home team minus away team, average points per game last season |
 | Home field | 1 for a home game, 0 at a neutral site |
 
-A SageMaker training job independently reproduced the model. See the [model card](docs/model-card.md) and [data dictionary](docs/data-dictionary.md).
+A separate SageMaker training job reproduced the model, with every prediction checked matching to four decimal places. See the [model card](docs/model-card.md) and [data dictionary](docs/data-dictionary.md).
 
 ## Limits
 
 - **It's a demonstration.** Don't use it for betting or other real decisions.
 - **It doesn't see this season.** Injuries, transfers, coaching changes and current form aren't in the model.
 - **Some games are skipped.** A team without results from last season can't be forecast.
-- **Historical timing can't be proven.** Live forecasts are stored before kickoff, but there is no record of when each past data point was first published. The code labels the training data as retrospective for that reason. See the [data leakage policy](docs/data-leakage-policy.md).
+- **Historical timing can't be proven.** Live forecasts must be stored before kickoff to count, but there is no record of when each past data point was first published. The code labels the training data as retrospective for that reason. See the [data leakage policy](docs/data-leakage-policy.md).
 
 ## Try it
 

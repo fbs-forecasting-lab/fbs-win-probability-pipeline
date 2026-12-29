@@ -1,13 +1,22 @@
 # Private monitoring and human-review contract
 
-PM-06B deployed the fourteen approved resources; the tested PM-06C continuation
-completed seven monitor/four review invocations in AWS without repeating the
-first report. Replay, historical application-failure detection, simulated review
-and the expected error alarm passed. Both functions are at concurrency one, with
-automatic delivery disabled and the display private. Genuine alerts were not
-reviewed or closed. Monitoring does not train, score, refresh data,
-approve forecasts, or alter a predecessor. See the [runbook](cloud-monitoring-runbook.md)
-and [verification summary](cloud-monitoring-verification.md).
+**Current state.** Since December 17, 2026, the EventBridge rule
+`fbs-monitoring-after-run` has been enabled and runs monitoring after every weekly
+execution ends. New warning and critical alerts, and this stack's four CloudWatch
+alarms, are emailed through the SNS topic `fbs-pipeline-alerts`. A person reviews
+them; the two drift warnings from December 17 were reviewed and closed on December 21.
+Monitoring does not train, score, refresh data, approve forecasts, or alter a
+predecessor, and its display stays private. See
+[Monitoring, alerts and results](weekly-cloud-runbook.md#monitoring-alerts-and-results)
+for how it runs now.
+
+**November 20, 2026 verification.** PM-06B deployed the fourteen approved
+resources; the tested PM-06C continuation completed seven monitor/four review
+invocations in AWS without repeating the first report. Replay, historical
+application-failure detection, simulated review and the expected error alarm
+passed. At that time automatic delivery was disabled and no genuine alert had been
+reviewed or closed. See the [original runbook](cloud-monitoring-runbook.md) and
+[verification summary](cloud-monitoring-verification.md).
 
 ## Explicit inputs and immutable identity
 
@@ -24,7 +33,7 @@ requests with these fields:
 | `windows` | One to twelve ordered, nonoverlapping `[start,end)` kickoff windows; `start < end <= as_of`. |
 | `review_reference` | Null, or exact alert ID, transition sequence and hash belonging to this same analysis. No mutable latest-review lookup. |
 | `allow_retrospective_demo` | Must be `true`; does not grant operational approval. |
-| `evidence_mode` | `saved_retrospective`, or explicitly `synthetic_test` in offline tests. Synthetic reports are disabled in the proposed deployment. |
+| `evidence_mode` | `saved_retrospective`, or explicitly `synthetic_test` in offline tests. Synthetic reports are disabled in the deployment. |
 
 `cloud_monitoring.inputs` verifies the weekly completion bytes and full artifact
 closure with the existing stage verifier. Required feature/prediction rows must
@@ -106,10 +115,13 @@ increase over 0.10 versus the separate retrospective holdout reference requests
 investigation; different populations and small windows limit that comparison.
 No thresholds are tuned on the rolling outcomes.
 
-The executed report selected no outcomes: all 53 labels remain pending, while
-the existing holdout is clearly labeled retrospective. Even a
-later measured window retains unknown historical availability and unapproved
-status; matching later results alone does not prove prospective forecasting.
+The report from the November 20, 2026 verification selected no outcomes: all 53
+labels were pending, while the existing holdout was clearly labeled retrospective.
+The after-run reports also select no outcomes, so their performance stays
+`pending`. The daily [results job](weekly-cloud-runbook.md#results-job) measures
+performance instead and emails its own alerts. Even a later measured window retains
+unknown historical availability and unapproved status; matching later results alone
+does not prove prospective forecasting.
 
 ## Failure detection and durable alerts
 
@@ -128,12 +140,21 @@ denials of retraining/publication authorization. Processing failures attempt a
 durable critical alert, and the handler raises a sanitized exception for its own
 Errors metric. A hard timeout or inability to access S3 cannot guarantee an S3
 alert: independent health alarms and operator reconciliation remain necessary.
-The proposed EventBridge rule is **disabled**, and all four alarms have no
-actions. See the runbook for best-effort delivery and activation limits.
+
+Since December 17, 2026, the rule `fbs-monitoring-after-run` has been **enabled**.
+It invokes monitoring after every weekly execution that ends SUCCEEDED, FAILED,
+TIMED_OUT or ABORTED. The function runs the execution check and, for a SUCCEEDED
+run, builds the monitoring report. Each warning or critical alert is emailed at most
+once; info alerts stay in the report. A `distribution_change_*` warning covered by
+an active [review](weekly-cloud-runbook.md#reviewed-repeat-warnings) is recorded but
+not emailed. All four alarms send ALARM and OK emails through the same SNS topic. In
+the November 20 verification the earlier rule was disabled and the alarms had no
+actions.
 
 `operation="simulate_alert"` is separately gated, strictly bounded and always
-marked simulated. It tests review/deduplication without classifying a genuine
-event as investigated. It does not enable synthetic reports or source capture.
+marked simulated. It has been switched off in the deployment since December 26, 2026.
+It tests review/deduplication without classifying a genuine event as investigated.
+It does not enable synthetic reports or source capture.
 
 ## Human review and stakeholder draft
 
@@ -144,8 +165,8 @@ reason, evidence hashes and explicit `simulation` boolean. The chain is:
 `unreviewed → acknowledged → investigating → closed`
 
 Closing requires an explicit disposition: confirmed issue, false positive,
-expected withholding or follow-up needed. Timestamps increase; the first must
-not precede a timestamped alert. Conditional numbered slots reject concurrent
+expected withholding, expected change or follow-up needed. Timestamps increase; the
+first must not precede a timestamped alert. Conditional numbered slots reject concurrent
 branches. Token claims and slots make identical replay safe and conflicting
 replay fail. A simulated review cannot dispose of a genuine alert.
 

@@ -4,16 +4,19 @@
 **Group:** Hampton Abbott, Dharm Patel, Josh Livengood, Sarah Asianut Okwalinga
 
 > This page reproduces the team's Project Impact and Stakeholders assignment and
-> describes the project's intended goals. The current repository is a
-> retrospective demonstration. Bounded cloud ingestion, preparation, modeling,
-> weekly processing and private monitoring have been verified; automatic delivery
-> and operational forecasting remain disabled/unapproved. PM-07A verified a
-> bounded genuine stakeholder explanation and replay in AWS; sportsbook adapters
-> subsequently passed bounded genuine capture/comparison and replay in PM-07C.
-> Market coverage is limited, outcomes remain pending, and no outperformance or
-> operational approval is established. The
-> original assignment text below describes intended benefits, not proven outcomes.
-> See the [README](../README.md) for current status.
+> describes the project's intended goals. The original assignment text below
+> describes intended benefits, not proven outcomes.
+>
+> The pipeline now runs on a schedule in AWS. It has made scheduled forecasts since
+> November 30, 2026. Since December 2026 it has also scored them daily against final
+> results, emailed new alerts for a person to review, and served the results through a
+> [public read-only API](public-api.md). It remains a demonstration: its forecasts are
+> not approved for operational use or betting decisions.
+>
+> The stakeholder explanation and sportsbook comparison were each verified in AWS in
+> November 2026 with small, one-time runs. They are not part of the scheduled pipeline,
+> and no advantage over sportsbooks is claimed. See the [README](../README.md) for
+> current results and limits.
 
 ## Impact
 
