@@ -1,5 +1,7 @@
 # FBS Win Probability Pipeline
 
+[![Tests](https://github.com/fbs-forecasting-lab/fbs-win-probability-pipeline/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/fbs-forecasting-lab/fbs-win-probability-pipeline/actions/workflows/tests.yml)
+
 A serverless AWS pipeline that forecasts college football games. It collects game data, estimates each home team's chance of winning, saves the forecast before kickoff, and then grades itself against the final score.
 
 It has run on a schedule since November 30, 2026, and is set to continue through the national championship on January 25, 2027.
@@ -89,6 +91,8 @@ Run the tests:
 ```bash
 .venv/bin/python -B -m unittest discover -s tests
 ```
+
+They also run automatically on GitHub after every push.
 
 On Windows, create the environment with `py -3.14 -m venv .venv` and use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
 
