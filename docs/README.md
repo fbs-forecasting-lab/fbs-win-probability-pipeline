@@ -59,6 +59,12 @@ Some runbooks combine current instructions with dated records of how each part w
 | [Sportsbook comparison check](sportsbook-verification.md) | One comparison with real betting odds, covering five games |
 | [Research references](research-references.md) | The papers and technical sources behind the design |
 
+## Future work
+
+| Document | What it covers |
+| --- | --- |
+| [Ideas for next season](next-season.md) | Data sources to look into before expanding the model |
+
 ## Older records
 
 The [archive](archive/README.md) holds course documents and early test records. They are kept for reference and may be out of date.
