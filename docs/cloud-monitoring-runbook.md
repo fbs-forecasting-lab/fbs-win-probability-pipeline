@@ -1,5 +1,9 @@
 # PM-06 private monitoring deployment runbook
 
+> **Note:** This document records work from November 2026, and its status lines may be out of date. The [weekly pipeline runbook](weekly-cloud-runbook.md) describes the live system. The weekly schedule (now run by a separate planner) and the alarms are on.
+>
+> Still useful: the commands that stop the monitoring and review functions, at the end of [this section](#historical-initial-pm-06c-read-only-preflight-stop). Skip the `disable-rule` command there. It no longer applies because that rule was removed on December 17, 2026.
+
 Status: PM-06B deployed all fourteen approved resources; the authorized tested
 PM-06C continuation completed the bounded AWS smoke after the preserved local
 controller stops. **Both functions are at reserved concurrency one; all seven

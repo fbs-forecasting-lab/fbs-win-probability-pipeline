@@ -26,7 +26,8 @@ def inline(text):
     def link(match):
         label, url = match.groups()
         if not re.match(r'^(https://|mailto:)', url):
-            url = REPO + 'docs/' + url
+            # REPO keeps every document directly in docs/, so use only the file name and heading.
+            url = REPO + 'docs/' + url.rsplit('/', 1)[-1]
         return '<a href="'+url+'" color="#154c79">'+label+'</a>'
     text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', link, text)
     text = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', text)

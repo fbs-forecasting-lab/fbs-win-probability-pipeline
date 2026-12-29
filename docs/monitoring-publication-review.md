@@ -1,5 +1,9 @@
 # Saved monitoring publication - verification and review history
 
+> **Note:** This document records work from November 2026, and its status lines may be out of date. The [weekly pipeline runbook](weekly-cloud-runbook.md) describes the live system.
+>
+> Still useful: the steps for taking down the public page, in [Rollback](#rollback---proposed-not-executed).
+
 ## PM-11 publication completed - November 21, 2026
 
 The **static saved demonstration** is now public at:

@@ -1,5 +1,9 @@
 # PM-07B: genuine sportsbook comparison preparation
 
+> **Note:** This document records work from November 2026, and its status lines may be out of date. The [weekly pipeline runbook](weekly-cloud-runbook.md) describes the live system.
+>
+> Still useful: the steps for storing the odds key, in [Secret/configuration scope](#secretconfiguration-scope-only-after-separate-approval), and for running a capture, in [Bounded capture, comparison and replay sequence](#bounded-capture-comparison-and-replay-sequence).
+
 **PM-07C completed the bounded capture/comparison and replay procedure.** See the
 [actual verification record](sportsbook-verification.md): five shared games,
 pending labels and no performance claim. The allowances below are exhausted;

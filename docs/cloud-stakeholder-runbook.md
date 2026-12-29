@@ -1,5 +1,9 @@
 # Private stakeholder adapters: deployment and verification runbook
 
+> **Note:** This document records work from November 2026, and its status lines may be out of date. The [weekly pipeline runbook](weekly-cloud-runbook.md) describes the live system.
+>
+> Still useful: the commands that stop the explanation and sportsbook functions, in [Cost, failure handling and cleanup](#cost-failure-handling-and-cleanup).
+
 Subsequent PM-07C market execution is recorded in the
 [sportsbook verification](sportsbook-verification.md) and its
 [paired-capture procedure](sportsbook-verification-runbook.md). It configured
