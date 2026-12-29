@@ -10,6 +10,7 @@
 
 - Test features from the current season, using only games finished before each forecast.
 - Adjust for opponent strength. Scoring margin counts the same against any FBS opponent, so a team with a hard schedule can look weaker than it is. Example: for the 2026 Birmingham Bowl, the model gave East Carolina a 64.2% chance against South Carolina, based only on 2025 results. East Carolina's average margin that season was about 11 points better, but South Carolina played an SEC schedule.
+- Train the model in SageMaker. This season's live model was trained in Lambda, and a separate SageMaker job reproduced it. For 2027, train the new model in SageMaker, register it in the Model Registry for approval, and keep scoring in Lambda. This means updating the scoring code and its protected files, so do it in the offseason and finish before the AWS credits expire on August 25, 2027.
 - Choose the validation and final test seasons before comparing models. Don't tune on the 2025 results.
 - Add uncertainty ranges, and results by time of season and team group.
 - Check whether the probabilities need calibration, and write down the decision.
