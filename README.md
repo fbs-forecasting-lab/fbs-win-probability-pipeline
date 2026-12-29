@@ -40,23 +40,7 @@ The Week 13 numbers use each game's latest forecast stored before kickoff. A str
 
 ## How it works
 
-```mermaid
-flowchart LR
-    S1["Forecast schedule<br/>EventBridge Scheduler"] --> P["Planner<br/>Lambda"]
-    R["Approved model version<br/>SageMaker Model Registry"] --> P
-    P --> W["Forecast run<br/>Step Functions + Lambda"]
-    C["College Football Data API"] --> I["Ingestion<br/>Lambda"]
-    W --> I
-    I --> D[("Private S3 bucket<br/>data, forecasts, results")]
-    W --> D
-    W --> M["Drift and quality checks<br/>Lambda"]
-    S2["Daily schedule<br/>EventBridge Scheduler"] --> G["Results and scoring<br/>Lambda"]
-    G --> I
-    G --> D
-    M --> E["Email alerts<br/>SNS"]
-    G --> E
-    D --> A["Read-only API<br/>API Gateway + Lambda"]
-```
+<img src="docs/images/how-it-works.png" width="640" alt="How the pipeline works. Forecast path: a schedule starts the planner, which requires one approved model version and then starts the forecast run. Grading path: a daily schedule starts the job that scores results. Both collect game data from the College Football Data API and save to a private S3 bucket. The read-only API and the checks that send email alerts read from that bucket.">
 
 1. **Plan.** A schedule starts the planner, which stops unless exactly one model version is approved.
 2. **Collect.** The pipeline fetches the week's games and stores the original response with its hash.
